@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: arc-ai-studio
+    runtime: node
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: "0.0.0.0"
+    # Data is stored in server/data/db.json on the container filesystem.
+    # That filesystem is ephemeral on Render: keys and logs reset on redeploy or restart.
+    # To keep data, add a persistent disk in the Render dashboard and set
+    # ARC_DATA_DIR to its mount path (for example /var/data).
