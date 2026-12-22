@@ -9,6 +9,7 @@ import {
   type ProviderInfo,
 } from '../lib/keyVerifier';
 import type { AdminKeyRecord } from '../types';
+import { claudeModelLabel } from '../utils';
 import { Modal } from './Modals';
 
 export function AdminAddKeyModal({
@@ -129,7 +130,7 @@ export function AdminAddKeyModal({
             </span>
           ) : (
             <span className="field-hint">
-              Supported: Google Gemini (AIza or AQ. keys), OpenAI, Anthropic, OpenRouter, Groq, and xAI keys.
+              Supported: Claude, OpenAI, Anthropic, OpenRouter, Groq, and xAI keys.
             </span>
           )}
         </div>
@@ -182,7 +183,7 @@ export function AdminAddKeyModal({
                   <ul className="api-chip-list key-check-models">
                     {result.models.slice(0, 8).map((model) => (
                       <li className="api-chip" key={model}>
-                        {model}
+                        {claudeModelLabel(model)}
                       </li>
                     ))}
                     {result.modelCount > 8 && <li className="api-chip">+{result.modelCount - 8} more</li>}

@@ -1,8 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, KeyRound, Menu, Moon, Sun } from 'lucide-react';
 import { AdminPage } from './components/AdminPage';
+import { AdminLoginPage } from './components/AdminLoginPage';
 import { ApiKeysPage } from './components/ApiKeysPage';
+import { LoginPage } from './components/LoginPage';
 import { Brand } from './components/Brand';
+import {
+  BillingPage,
+  ProjectsPage,
+  RateLimitPage,
+  SpendPage,
+  UsagePage,
+} from './components/SecondaryPages';
 import {
   CreateKeyModal,
   DeleteKeyModal,
@@ -13,16 +22,9 @@ import {
   RevealKeyModal,
   SearchModal,
 } from './components/Modals';
-import {
-  BillingPage,
-  ProjectsPage,
-  RateLimitPage,
-  SpendPage,
-  UsagePage,
-} from './components/SecondaryPages';
 import { Sidebar } from './components/Sidebar';
 import { initialKeys, initialProjects } from './data';
-import { createApiKey, deleteApiKey, fetchApiKeys, renameApiKey } from './lib/proxyApi';
+import { createApiKey, deleteApiKey, fetchApiKeys, fetchMe, logout, renameApiKey } from './lib/proxyApi';
 import type { ApiKey, ModalState, PageId, Project } from './types';
 import { copyText } from './utils';
 
@@ -33,6 +35,7 @@ const PAGE_TITLES: Record<PageId, string> = {
   'rate-limit': 'Rate Limit',
   spend: 'Spend',
   billing: 'Billing',
+  users: 'Users',
 };
 
 const ADMIN_HASH = '#/admin';
@@ -63,15 +66,18 @@ interface ToastState {
 export default function App() {
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     try {
-      return window.localStorage.getItem('arc.theme') === 'light' ? 'light' : 'dark';
+      return window.localStorage.getItem('claude.theme') === 'light' ? 'light' : 'dark';
     } catch {
       return 'dark';
     }
   });
   const [page, setPage] = useState<PageId>('keys');
   const [isAdmin, setIsAdmin] = useState(() => window.location.hash === ADMIN_HASH);
-  const [keys, setKeys] = useState<ApiKey[]>(() => loadStored('arc.keys', initialKeys));
-  const [projects, setProjects] = useState<Project[]>(() => loadStored('arc.projects', initialProjects));
+  const [isAdminRoute, setIsAdminRoute] = useState(() => window.location.hash === ADMIN_HASH);
+  const [currentUser, setCurrentUser] = useState<any>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [keys, setKeys] = useState<ApiKey[]>(() => loadStored('claude.keys', initialKeys));
+  const [projects, setProjects] = useState<Project[]>(() => loadStored('claude.projects', initialProjects));
   const [groupBy, setGroupBy] = useState<'key' | 'project'>('key');
   const [filterProject, setFilterProject] = useState('all');
   const [collapsed, setCollapsed] = useState(false);
@@ -85,7 +91,7 @@ export default function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     try {
-      window.localStorage.setItem('arc.theme', theme);
+      window.localStorage.setItem('claude.theme', theme);
     } catch {
       /* Ignore storage errors. */
     }
@@ -94,8 +100,25 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => {
-    store('arc.keys', keys);
+    store('claude.keys', keys);
   }, [keys]);
+
+  useEffect(() => {
+    let active = true;
+    fetchMe()
+      .then((user) => {
+        if (active) setCurrentUser(user);
+      })
+      .catch(() => {
+        if (active) setCurrentUser(null);
+      })
+      .finally(() => {
+        if (active) setAuthChecked(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -109,18 +132,22 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [currentUser]);
 
   useEffect(() => {
-    store('arc.projects', projects);
+    store('claude.projects', projects);
   }, [projects]);
 
   useEffect(() => {
-    document.title = isAdmin ? 'API Limits · Arc AI Studio' : `${PAGE_TITLES[page]} · Arc AI Studio`;
+    document.title = isAdmin ? 'API Limits · Claude' : `${PAGE_TITLES[page]} · Claude`;
   }, [page, isAdmin]);
 
   useEffect(() => {
-    const onHashChange = () => setIsAdmin(window.location.hash === ADMIN_HASH);
+    const onHashChange = () => {
+      const admin = window.location.hash === ADMIN_HASH;
+      setIsAdmin(admin);
+      setIsAdminRoute(admin);
+    };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
@@ -175,9 +202,9 @@ export default function App() {
   );
 
   const handleCreate = useCallback(
-    async (name: string, projectId: string) => {
+    async (name: string, projectId: string, adminKeyId?: string) => {
       try {
-        const newKey = await createApiKey(name, projectId);
+        const newKey = await createApiKey(name, projectId, adminKeyId);
         setKeys((current) => [...current, newKey]);
         setFilterProject((current) => (current === 'all' ? 'all' : projectId));
         setModal({ type: 'reveal', keyId: newKey.id });
@@ -228,18 +255,17 @@ export default function App() {
     [showToast],
   );
 
-  const handleImportSingle = useCallback(
+  const handleImportProject = useCallback(
     (id: string) => {
       setProjects((current) =>
         current.map((project) => (project.id === id ? { ...project, imported: true } : project)),
       );
-      const project = projects.find((item) => item.id === id);
-      showToast(`${project?.name ?? 'Project'} imported. Its keys now appear on the API Keys page.`);
+      showToast('Project imported');
     },
-    [projects, showToast],
+    [showToast],
   );
 
-  const handleViewKeys = useCallback(
+  const handleViewProjectKeys = useCallback(
     (projectId: string) => {
       setFilterProject(projectId);
       navigate('keys');
@@ -267,13 +293,61 @@ export default function App() {
 
   const selectedKey = modal && 'keyId' in modal ? keys.find((key) => key.id === modal.keyId) : undefined;
 
+  const handleLogin = useCallback((user: any) => {
+    setCurrentUser(user);
+  }, []);
+
+  const handleLogout = useCallback(async () => {
+    try {
+      await logout();
+    } catch {
+      /* Ignore. */
+    }
+    setCurrentUser(null);
+    window.location.hash = '';
+    setIsAdmin(false);
+  }, []);
+
   const exitAdmin = useCallback(() => {
     window.location.hash = '';
     setIsAdmin(false);
   }, []);
 
-  if (isAdmin) {
-    return <AdminPage onExit={exitAdmin} />;
+  if (!authChecked) {
+    return <div className="loading-shell">Loading…</div>;
+  }
+
+  if (!currentUser) {
+    if (isAdminRoute) {
+      return (
+        <AdminLoginPage
+          onLogin={handleLogin}
+          onBack={() => {
+            window.location.hash = '';
+            setIsAdminRoute(false);
+            setIsAdmin(false);
+          }}
+        />
+      );
+    }
+    return <LoginPage />;
+  }
+
+  if (isAdminRoute && currentUser?.role !== 'admin') {
+    return (
+      <AdminLoginPage
+        onLogin={handleLogin}
+        onBack={() => {
+          window.location.hash = '';
+          setIsAdminRoute(false);
+          setIsAdmin(false);
+        }}
+      />
+    );
+  }
+
+  if (isAdmin && currentUser?.role === 'admin') {
+    return <AdminPage onExit={exitAdmin} currentUser={currentUser} onToast={showToast} />;
   }
 
   return (
@@ -289,6 +363,10 @@ export default function App() {
         onToggleTheme={() => setTheme((value) => (value === 'dark' ? 'light' : 'dark'))}
         onOpenSearch={() => setModal({ type: 'search' })}
         onNotify={() => showToast("You're all caught up. No new notifications.")}
+        userName={currentUser?.name}
+        userEmail={currentUser?.email}
+        onLogout={handleLogout}
+        onOpenAdmin={currentUser?.role === 'admin' ? () => { window.location.hash = ADMIN_HASH; } : undefined}
       />
 
       <div className="main-shell">
@@ -345,20 +423,31 @@ export default function App() {
               onOpenBilling={() => navigate('billing')}
             />
           )}
-
           {page === 'projects' && (
             <ProjectsPage
               projects={projects}
               keys={keys}
               onOpenImport={() => setModal({ type: 'import' })}
-              onImportProject={handleImportSingle}
-              onViewKeys={handleViewKeys}
+              onImportProject={handleImportProject}
+              onViewKeys={handleViewProjectKeys}
             />
           )}
           {page === 'usage' && <UsagePage keys={keys} projects={projects} />}
-          {page === 'rate-limit' && <RateLimitPage />}
-          {page === 'spend' && <SpendPage keys={keys} projects={projects} />}
-          {page === 'billing' && <BillingPage onToast={showToast} />}
+          {page === 'rate-limit' && <RateLimitPage keys={keys} projects={projects} />}
+          {page === 'spend' && (
+            <SpendPage
+              keys={keys}
+              projects={projects}
+              onManageBilling={() => navigate('billing')}
+            />
+          )}
+          {page === 'billing' && (
+            <BillingPage
+              projects={projects}
+              userEmail={currentUser?.email}
+              onToast={showToast}
+            />
+          )}
         </main>
       </div>
 

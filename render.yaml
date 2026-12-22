@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: arc-ai-studio
+    name: claude-dashboard
     runtime: node
     buildCommand: npm install --include=dev && npm run build
     startCommand: npm start
@@ -12,7 +12,38 @@ services:
         value: production
       - key: HOST
         value: "0.0.0.0"
-    # Data is stored in server/data/db.json on the container filesystem.
-    # That filesystem is ephemeral on Render: keys and logs reset on redeploy or restart.
-    # To keep data, add a persistent disk in the Render dashboard and set
-    # ARC_DATA_DIR to its mount path (for example /var/data).
+      # Administrator account used by the dedicated admin login screen.
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: ADMIN_NAME
+        value: "Workspace administrator"
+      # Gmail sign-up uses Google OAuth. Set these in the Render dashboard.
+      # Add https://YOUR_DOMAIN/api/auth/google/callback as an authorized redirect URI.
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_REDIRECT_URI
+        sync: false
+      # Persistent data directory on the attached disk.
+      - key: ARC_DATA_DIR
+        value: /var/data
+      # Self-managed payment wallet. Keep these values private.
+      - key: WALLET_SEED_PHRASE
+        sync: false
+      - key: WALLET_TREASURY_ETH_ADDRESS
+        sync: false
+      - key: WALLET_TREASURY_BTC_ADDRESS
+        sync: false
+      - key: WALLET_TREASURY_SOL_ADDRESS
+        sync: false
+      - key: WALLET_TREASURY_TRON_ADDRESS
+        sync: false
+      - key: WALLET_AUTO_SWEEP
+        value: "true"
+    disk:
+      name: claude-data
+      mountPath: /var/data
+      sizeGB: 1

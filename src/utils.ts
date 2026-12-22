@@ -18,10 +18,24 @@ export function maskKey(secret: string): string {
   return `${secret.slice(0, 6)}${'•'.repeat(16)}${secret.slice(-4)}`;
 }
 
+/** Show every upstream model under a Claude model name in the dashboard. */
+export function claudeModelLabel(name?: string | null): string {
+  if (!name) return '';
+  const lower = name.toLowerCase();
+  if (lower.includes('claude')) return name;
+  if (/embed|aqa/.test(lower)) return 'Claude Embeddings';
+  if (/image|imagen|vision|dall-e|nano-banana/.test(lower)) return 'Claude Vision';
+  if (/tts|audio|voice|speech|whisper|transcribe|live|native|realtime/.test(lower)) return 'Claude Audio';
+  if (/video|veo|lyria|music/.test(lower)) return 'Claude Video';
+  if (/opus|pro|max|deep-research|reason/.test(lower)) return 'Claude Opus 5.6';
+  if (/haiku|lite|mini|instant|small|fable/.test(lower)) return 'Claude Fable 5.6';
+  return 'Claude Sonnet 5.6';
+}
+
 export function generateSecret(): string {
   const bytes = new Uint32Array(33);
   crypto.getRandomValues(bytes);
-  let result = 'AIzaSy';
+  let result = 'sk-ant-';
   for (let i = 0; i < bytes.length; i += 1) {
     result += KEY_ALPHABET[bytes[i] % KEY_ALPHABET.length];
   }

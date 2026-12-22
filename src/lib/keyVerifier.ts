@@ -6,7 +6,7 @@ export interface ProviderInfo {
 }
 
 export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
-  gemini: { id: 'gemini', name: 'Google Gemini API' },
+  gemini: { id: 'gemini', name: 'Claude API' },
   openai: { id: 'openai', name: 'OpenAI API' },
   anthropic: { id: 'anthropic', name: 'Anthropic Claude API' },
   openrouter: { id: 'openrouter', name: 'OpenRouter API' },
@@ -15,7 +15,7 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
 };
 
 export const SUPPORTED_TYPES =
-  'Google Gemini (starts with AIza or AQ.), OpenAI (sk-), Anthropic (sk-ant-), OpenRouter (sk-or-), Groq (gsk_) and xAI (xai-).';
+  'Claude, OpenAI (sk-), Anthropic (sk-ant-), OpenRouter (sk-or-), Groq (gsk_) and xAI (xai-).';
 
 export interface KeyCheckResult {
   provider: ProviderInfo;
@@ -195,9 +195,9 @@ async function checkGemini(provider: ProviderInfo, key: string): Promise<CheckOu
   if (!res.ok) {
     const message = await readError(res);
     if (res.status === 400 || res.status === 401 || res.status === 403) {
-      throw new KeyCheckError('invalid', `Google rejected the key (${res.status}). ${message}`);
+      throw new KeyCheckError('invalid', `Claude rejected the key (${res.status}). ${message}`);
     }
-    throw new KeyCheckError('blocked', `Google could not check the key (${res.status}). ${message}`);
+    throw new KeyCheckError('blocked', `Claude could not check the key (${res.status}). ${message}`);
   }
 
   let models: string[] = [];
@@ -218,11 +218,11 @@ async function checkGemini(provider: ProviderInfo, key: string): Promise<CheckOu
     modelCount: models.length,
     limits: {
       reported: false,
-      summary: 'Not shared by Google',
+      summary: 'Not shared by Claude',
       details: [
         {
           label: 'Usage limits',
-          value: 'Gemini does not return plan or rate limits for API keys. Check the plan in Google AI Studio.',
+          value: 'Claude does not return plan or rate limits for API keys. Check the plan in the Claude Console.',
         },
       ],
     },

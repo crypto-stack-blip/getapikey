@@ -140,7 +140,7 @@ interface CreateKeyModalProps {
 
 export function CreateKeyModal({ projects, defaultProjectId, onClose, onCreate }: CreateKeyModalProps) {
   const imported = useMemo(() => projects.filter((project) => project.imported), [projects]);
-  const [name, setName] = useState('Gemini API Key');
+  const [name, setName] = useState('Claude API Key');
   const [projectId, setProjectId] = useState(
     imported.find((project) => project.id === defaultProjectId)?.id ?? imported[0]?.id ?? '',
   );
@@ -455,7 +455,7 @@ export function ImportProjectsModal({
   return (
     <Modal
       title="Import projects"
-      subtitle="Choose projects to manage in Arc AI Studio. Their API keys will appear on the API Keys page."
+      subtitle="Choose projects to manage in Claude. Their API keys will appear on the API Keys page."
       onClose={onClose}
       footer={
         <>
@@ -526,7 +526,7 @@ function quickstartSnippets(): { id: string; label: string; code: string }[] {
       id: 'curl',
       label: 'cURL',
       code: `curl "${base}/chat/completions" \\
-  -H "Authorization: Bearer $ARC_API_KEY" \\
+  -H "Authorization: Bearer $CLAUDE_API_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{
     "model": "auto",
@@ -541,7 +541,7 @@ from openai import OpenAI
 
 client = OpenAI(
     base_url="${base}",
-    api_key=os.environ["ARC_API_KEY"],
+    api_key=os.environ["CLAUDE_API_KEY"],
 )
 
 response = client.chat.completions.create(
@@ -558,7 +558,7 @@ print(response.choices[0].message.content)`,
 
 const client = new OpenAI({
   baseURL: "${base}",
-  apiKey: process.env.ARC_API_KEY,
+  apiKey: process.env.CLAUDE_API_KEY,
 });
 
 const response = await client.chat.completions.create({
@@ -592,7 +592,7 @@ export function QuickstartModal({
   return (
     <Modal
       title="API quickstart"
-      subtitle={'Send an OpenAI-compatible request to this server. Replace ARC_API_KEY with a key from your project. The model "auto" uses the API paired with your key.'}
+      subtitle={'Send an OpenAI-compatible request to this server. Replace CLAUDE_API_KEY with a key from your project. The model "auto" uses the API paired with your key.'}
       onClose={onClose}
       size="lg"
       footer={

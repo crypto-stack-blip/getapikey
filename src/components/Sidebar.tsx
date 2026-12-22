@@ -4,14 +4,15 @@ import {
   ChevronLeft,
   CircleDollarSign,
   CreditCard,
-  ExternalLink,
   Folder,
   Gauge,
   KeyRound,
+  LogOut,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
+  ShieldCheck,
   Sun,
   X,
   type LucideIcon,
@@ -30,6 +31,10 @@ interface SidebarProps {
   onToggleTheme: () => void;
   onOpenSearch: () => void;
   onNotify: () => void;
+  userName?: string;
+  userEmail?: string;
+  onLogout?: () => void;
+  onOpenAdmin?: () => void;
 }
 
 interface NavItem {
@@ -68,6 +73,10 @@ export function Sidebar({
   onToggleTheme,
   onOpenSearch,
   onNotify,
+  userName,
+  userEmail,
+  onLogout,
+  onOpenAdmin,
 }: SidebarProps) {
   const go = (next: PageId) => {
     onNavigate(next);
@@ -106,7 +115,7 @@ export function Sidebar({
         </div>
 
         <div className="sidebar-scroll">
-          <button type="button" className="back-link" onClick={() => go('usage')}>
+          <button type="button" className="back-link" onClick={() => go('keys')}>
             <ChevronLeft size={16} />
             {!collapsed && <span>Dashboard</span>}
           </button>
@@ -137,18 +146,8 @@ export function Sidebar({
             </div>
           ))}
 
-          {!collapsed && (
-            <a
-              className="changelog-link"
-              href="https://ai.google.dev/gemini-api/docs/changelog"
-              target="_blank"
-              rel="noreferrer"
-            >
-              Changelog
-              <ExternalLink size={14} />
-            </a>
-          )}
-        </div>
+
+          </div>
 
         <div className="sidebar-bottom">
           <div className="utility-row">
@@ -190,15 +189,32 @@ export function Sidebar({
             </button>
           </div>
 
-          <div className="account-card" title="Alex Morgan · Pro plan">
-            <span className="avatar" aria-hidden="true">AM</span>
+          {onOpenAdmin && (
+          <button
+            type="button"
+            className="btn btn-secondary btn-block"
+            onClick={onOpenAdmin}
+            style={{ marginBottom: 8 }}
+          >
+            <ShieldCheck size={16} /> Admin console
+          </button>
+        )}
+
+        <div className="account-card" title={userName || 'Account'}>
+            <span className="avatar" aria-hidden="true">
+              {(userName || 'U').split(' ').map((p) => p[0]).slice(0, 2).join('').toUpperCase()}
+            </span>
             {!collapsed && (
               <>
                 <span className="account-text">
-                  <span className="account-name">Alex Morgan</span>
-                  <span className="account-plan">Pro plan</span>
+                  <span className="account-name">{userName || 'User'}</span>
+                  <span className="account-plan">{userEmail || ''}</span>
                 </span>
-                <span className="pro-pill">PRO</span>
+                {onLogout && (
+                  <button type="button" className="utility-btn" onClick={onLogout} aria-label="Sign out" title="Sign out">
+                    <LogOut size={16} strokeWidth={1.8} />
+                  </button>
+                )}
               </>
             )}
           </div>

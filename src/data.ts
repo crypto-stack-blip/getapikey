@@ -15,7 +15,7 @@ export const TIER_SHORT: Record<Tier, string> = {
 export const initialProjects: Project[] = [
   {
     id: 'proj-starter',
-    name: 'Arc Starter',
+    name: 'Claude Starter',
     description: 'Default project for prototypes and quick tests.',
     tier: 'free',
     created: '2025-08-22',
@@ -90,8 +90,8 @@ export const initialProjects: Project[] = [
 export const initialKeys: ApiKey[] = [
   {
     id: 'key-1',
-    name: 'Gemini API Key',
-    secret: 'AIzaSyD9xK2mQ7vL4nR8tW3yB6cF1hJ5pZ0eUa4f7a',
+    name: 'Claude API Key',
+    secret: 'sk-ant-D9xK2mQ7vL4nR8tW3yB6cF1hJ5pZ0eUa4f7a',
     projectId: 'proj-starter',
     created: '2025-08-22',
     requests30d: 18420,
@@ -100,7 +100,7 @@ export const initialKeys: ApiKey[] = [
   {
     id: 'key-2',
     name: 'Production backend',
-    secret: 'AIzaSyB4mN8qR2sT6vW9xY3zA7cD1eF5gH0jK2pQ9x',
+    secret: 'sk-ant-B4mN8qR2sT6vW9xY3zA7cD1eF5gH0jK2pQ9x',
     projectId: 'proj-orbit',
     created: '2025-09-14',
     requests30d: 148260,
@@ -109,7 +109,7 @@ export const initialKeys: ApiKey[] = [
   {
     id: 'key-3',
     name: 'Staging server',
-    secret: 'AIzaSyC7vB3nM9kL5pQ2wE8rT4yU6iO1aS0dF7gH3j',
+    secret: 'sk-ant-C7vB3nM9kL5pQ2wE8rT4yU6iO1aS0dF7gH3j',
     projectId: 'proj-staging',
     created: '2025-10-02',
     requests30d: 21840,
@@ -118,7 +118,7 @@ export const initialKeys: ApiKey[] = [
   {
     id: 'key-4',
     name: 'Website chat widget',
-    secret: 'AIzaSyE2tY6uI8oP4aS0dF3gH7jK1lZ5xC9vB6nM2q',
+    secret: 'sk-ant-E2tY6uI8oP4aS0dF3gH7jK1lZ5xC9vB6nM2q',
     projectId: 'proj-orbit',
     created: '2026-01-18',
     requests30d: 64210,
@@ -127,7 +127,7 @@ export const initialKeys: ApiKey[] = [
   {
     id: 'key-5',
     name: 'Content studio',
-    secret: 'AIzaSyF5gH9jK3lZ7xC1vB4nM8qW2eR6tY0uI9oP3a',
+    secret: 'sk-ant-F5gH9jK3lZ7xC1vB4nM8qW2eR6tY0uI9oP3a',
     projectId: 'proj-marketing',
     created: '2026-02-03',
     requests30d: 9430,
@@ -136,7 +136,7 @@ export const initialKeys: ApiKey[] = [
   {
     id: 'key-6',
     name: 'Notebook experiments',
-    secret: 'AIzaSyG8jK2lZ6xC0vB5nM9qW3eR7tY1uI4oP8aS2d',
+    secret: 'sk-ant-G8jK2lZ6xC0vB5nM9qW3eR7tY1uI4oP8aS2d',
     projectId: 'proj-research',
     created: '2026-03-27',
     requests30d: 5120,
@@ -145,7 +145,7 @@ export const initialKeys: ApiKey[] = [
   {
     id: 'key-7',
     name: 'Mobile app (beta)',
-    secret: 'AIzaSyH1lZ5xC9vB3nM7qW2eR6tY0uI4oP8aS2dF6g',
+    secret: 'sk-ant-H1lZ5xC9vB3nM7qW2eR6tY0uI4oP8aS2dF6g',
     projectId: 'proj-staging',
     created: '2026-11-11',
     requests30d: 12890,
@@ -156,50 +156,50 @@ export const initialKeys: ApiKey[] = [
 export const KEY_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 
 export const usageModels = [
-  { model: 'Gemini 4 Hydrogen', requests: 118420, input: '18.4M', output: '2.1M', cost: '$38.12', share: 42 },
-  { model: 'Gemini 3.8 Flash', requests: 96410, input: '12.8M', output: '3.6M', cost: '$14.26', share: 34 },
-  { model: 'Gemini 2.5 Pro', requests: 38940, input: '6.2M', output: '0.9M', cost: '$9.84', share: 14 },
-  { model: 'Gemini 3.8 Flash Lite', requests: 24180, input: '3.1M', output: '0.8M', cost: '$2.18', share: 8 },
-  { model: 'Text Embedding 004', requests: 14230, input: '1.4M', output: '—', cost: '$0.21', share: 2 },
+  { model: 'Claude Opus 5.6', requests: 118420, input: '18.4M', output: '2.1M', cost: '$38.12', share: 42 },
+  { model: 'Claude Sonnet 5.6', requests: 96410, input: '12.8M', output: '3.6M', cost: '$14.26', share: 34 },
+  { model: 'Claude Opus 5.6', requests: 38940, input: '6.2M', output: '0.9M', cost: '$9.84', share: 14 },
+  { model: 'Claude Fable 5.6', requests: 24180, input: '3.1M', output: '0.8M', cost: '$2.18', share: 8 },
+  { model: 'Claude Embeddings', requests: 14230, input: '1.4M', output: '—', cost: '$0.21', share: 2 },
 ];
 
 export const rateLimits = [
-  { model: 'Gemini 4 Hydrogen', rpm: 68, rpmLimit: 100, tpm: 71, rpd: 42, status: 'Healthy' },
-  { model: 'Gemini 3.8 Flash', rpm: 54, rpmLimit: 200, tpm: 46, rpd: 31, status: 'Healthy' },
-  { model: 'Gemini 2.5 Pro', rpm: 22, rpmLimit: 50, tpm: 38, rpd: 48, status: 'Healthy' },
-  { model: 'Gemini 3.8 Flash Lite', rpm: 12, rpmLimit: 300, tpm: 8, rpd: 14, status: 'Healthy' },
-  { model: 'Text Embedding 004', rpm: 96, rpmLimit: 100, tpm: 84, rpd: 57, status: 'Near limit' },
+  { model: 'Claude Opus 5.6', rpm: 68, rpmLimit: 100, tpm: 71, rpd: 42, status: 'Healthy' },
+  { model: 'Claude Sonnet 5.6', rpm: 54, rpmLimit: 200, tpm: 46, rpd: 31, status: 'Healthy' },
+  { model: 'Claude Opus 5.6', rpm: 22, rpmLimit: 50, tpm: 38, rpd: 48, status: 'Healthy' },
+  { model: 'Claude Fable 5.6', rpm: 12, rpmLimit: 300, tpm: 8, rpd: 14, status: 'Healthy' },
+  { model: 'Claude Embeddings', rpm: 96, rpmLimit: 100, tpm: 84, rpd: 57, status: 'Near limit' },
 ];
 
 export const requestLogs = [
-  { id: 'req_8f2a91', time: 'Today, 14:32:08', model: 'Gemini 4 Hydrogen', key: 'Production backend', status: 200, latency: 642, tokens: '1,284' },
-  { id: 'req_7c1b60', time: 'Today, 14:31:44', model: 'Gemini 3.8 Flash', key: 'Website chat widget', status: 200, latency: 318, tokens: '642' },
-  { id: 'req_6a0e52', time: 'Today, 14:30:19', model: 'Gemini 3.8 Flash', key: 'Production backend', status: 429, latency: 41, tokens: '0' },
-  { id: 'req_59d417', time: 'Today, 14:29:57', model: 'Gemini 4 Hydrogen', key: 'Production backend', status: 200, latency: 884, tokens: '2,102' },
-  { id: 'req_48c306', time: 'Today, 14:28:12', model: 'Gemini 2.5 Pro', key: 'Mobile app (beta)', status: 200, latency: 1024, tokens: '1,730' },
-  { id: 'req_37b204', time: 'Today, 14:27:36', model: 'Gemini 3.8 Flash Lite', key: 'Website chat widget', status: 200, latency: 212, tokens: '418' },
-  { id: 'req_26a198', time: 'Today, 14:26:05', model: 'Gemini 4 Hydrogen', key: 'Content studio', status: 200, latency: 705, tokens: '986' },
-  { id: 'req_159083', time: 'Today, 14:25:41', model: 'Text Embedding 004', key: 'Notebook experiments', status: 200, latency: 96, tokens: '512' },
+  { id: 'req_8f2a91', time: 'Today, 14:32:08', model: 'Claude Opus 5.6', key: 'Production backend', status: 200, latency: 642, tokens: '1,284' },
+  { id: 'req_7c1b60', time: 'Today, 14:31:44', model: 'Claude Sonnet 5.6', key: 'Website chat widget', status: 200, latency: 318, tokens: '642' },
+  { id: 'req_6a0e52', time: 'Today, 14:30:19', model: 'Claude Sonnet 5.6', key: 'Production backend', status: 429, latency: 41, tokens: '0' },
+  { id: 'req_59d417', time: 'Today, 14:29:57', model: 'Claude Opus 5.6', key: 'Production backend', status: 200, latency: 884, tokens: '2,102' },
+  { id: 'req_48c306', time: 'Today, 14:28:12', model: 'Claude Opus 5.6', key: 'Mobile app (beta)', status: 200, latency: 1024, tokens: '1,730' },
+  { id: 'req_37b204', time: 'Today, 14:27:36', model: 'Claude Fable 5.6', key: 'Website chat widget', status: 200, latency: 212, tokens: '418' },
+  { id: 'req_26a198', time: 'Today, 14:26:05', model: 'Claude Opus 5.6', key: 'Content studio', status: 200, latency: 705, tokens: '986' },
+  { id: 'req_159083', time: 'Today, 14:25:41', model: 'Claude Embeddings', key: 'Notebook experiments', status: 200, latency: 96, tokens: '512' },
 ];
 
 export const SPARK_VALUES = [34, 42, 38, 55, 48, 62, 58, 71, 65, 80, 74, 88, 82, 94];
 
 const OWNERS = {
-  priya: { name: 'Priya Nair', email: 'priya.nair@arcstudio.dev' },
-  marcus: { name: 'Marcus Chen', email: 'marcus.chen@arcstudio.dev' },
-  daniel: { name: 'Daniel Okafor', email: 'daniel.okafor@arcstudio.dev' },
-  sofia: { name: 'Sofia Alvarez', email: 'sofia.alvarez@arcstudio.dev' },
+  priya: { name: 'Priya Nair', email: 'priya.nair@claude.dev' },
+  marcus: { name: 'Marcus Chen', email: 'marcus.chen@claude.dev' },
+  daniel: { name: 'Daniel Okafor', email: 'daniel.okafor@claude.dev' },
+  sofia: { name: 'Sofia Alvarez', email: 'sofia.alvarez@claude.dev' },
 };
 
-const PRIYA_APIS = ['Gemini 4 Hydrogen', 'Gemini 2.5 Pro', 'Text Embedding 004'];
-const MARCUS_APIS = ['Gemini 3.8 Flash', 'Gemini 3.8 Flash Lite'];
+const PRIYA_APIS = ['Claude Opus 5.6', 'Claude Opus 5.6', 'Claude Embeddings'];
+const MARCUS_APIS = ['Claude Sonnet 5.6', 'Claude Fable 5.6'];
 const DANIEL_APIS = ['Vision Preview', 'Audio Preview', 'Live API'];
 const SOFIA_APIS = ['Fine-tuning API'];
 
 export const adminApiLimits: AdminApiLimit[] = [
   {
     id: 'lim-1',
-    api: 'Gemini 4 Hydrogen',
+    api: 'Claude Opus 5.6',
     usage: 184200,
     limit: 250000,
     owner: OWNERS.priya,
@@ -208,7 +208,7 @@ export const adminApiLimits: AdminApiLimit[] = [
   },
   {
     id: 'lim-2',
-    api: 'Gemini 3.8 Flash',
+    api: 'Claude Sonnet 5.6',
     usage: 96410,
     limit: 200000,
     owner: OWNERS.marcus,
@@ -217,7 +217,7 @@ export const adminApiLimits: AdminApiLimit[] = [
   },
   {
     id: 'lim-3',
-    api: 'Gemini 2.5 Pro',
+    api: 'Claude Opus 5.6',
     usage: 38940,
     limit: 60000,
     owner: OWNERS.priya,
@@ -226,7 +226,7 @@ export const adminApiLimits: AdminApiLimit[] = [
   },
   {
     id: 'lim-4',
-    api: 'Gemini 3.8 Flash Lite',
+    api: 'Claude Fable 5.6',
     usage: 24180,
     limit: 300000,
     owner: OWNERS.marcus,
@@ -235,7 +235,7 @@ export const adminApiLimits: AdminApiLimit[] = [
   },
   {
     id: 'lim-5',
-    api: 'Text Embedding 004',
+    api: 'Claude Embeddings',
     usage: 9920,
     limit: 10000,
     owner: OWNERS.priya,

@@ -11,9 +11,9 @@ import {
   MoreVertical,
   Pencil,
   Plus,
-  Sparkles,
   Trash2,
 } from 'lucide-react';
+import { ClaudeGlyph } from './Brand';
 import { TIER_SHORT } from '../data';
 import type { ApiKey, DetailView, Project } from '../types';
 import { formatDate, maskKey } from '../utils';
@@ -354,7 +354,7 @@ export function ApiKeysPage({
             <h2>{keys.length === 0 ? 'No API keys yet' : 'No keys in this view'}</h2>
             <p>
               {keys.length === 0
-                ? 'Create an API key to start calling Gemini models from your app.'
+                ? 'Create an API key to start calling Claude models from your app.'
                 : `No keys match ${filteredProject ? filteredProject.name : 'the current filter'}. Try another project or create a new key.`}
             </p>
             <div className="empty-actions">
@@ -374,11 +374,11 @@ export function ApiKeysPage({
 
       <section className="import-cta" aria-labelledby="import-cta-title">
         <span className="sparkle-outline" aria-hidden="true">
-          <Sparkles size={34} strokeWidth={1.2} />
+          <ClaudeGlyph size={32} />
         </span>
         <h2 id="import-cta-title">Can&apos;t find your API keys here?</h2>
         <p>
-          This list only shows API keys for projects imported into Arc AI Studio. Import other
+          This list only shows API keys for projects imported into Claude. Import other
           projects to manage their associated API keys. You can also create a new API key above.{' '}
           <button type="button" className="inline-link" onClick={onLearnMore}>
             Learn more

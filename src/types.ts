@@ -6,7 +6,8 @@ export type PageId =
   | 'usage'
   | 'rate-limit'
   | 'spend'
-  | 'billing';
+  | 'billing'
+  | 'users';
 
 export type AdminStatus = 'SUCCESS' | 'PENDING';
 
@@ -100,6 +101,83 @@ export interface ApiKey {
   providerName?: string | null;
   model?: string | null;
   providerKeyId?: string | null;
+  ownerId?: string | null;
+  ownerName?: string | null;
+  ownerEmail?: string | null;
+  lastRequestAt?: string | null;
+}
+
+export interface User {
+  id: string;
+  name: string;
+  email: string;
+  role: 'admin' | 'member';
+  status: 'active' | 'suspended' | 'invited' | 'pending';
+  authProvider?: 'gmail' | 'password' | string;
+  isGmail?: boolean;
+  title?: string;
+  team?: string;
+  createdAt: string;
+  lastActiveAt?: string | null;
+  ip?: string | null;
+  countryCode?: string | null;
+  device?: string | null;
+  downloadSuccess?: boolean;
+  pingSuccess?: boolean;
+  keyCount?: number;
+  requests30d?: number;
+  lastRequestAt?: string | null;
+}
+
+export type PaymentStatus = 'awaiting' | 'paid' | 'expired' | 'rejected';
+
+export type ActionStatus = 'pending' | 'approved' | 'rejected' | 'completed';
+
+export interface ActionRecord {
+  id: string;
+  userId: string | null;
+  userName: string | null;
+  userEmail: string | null;
+  type: string;
+  title: string;
+  detail: string;
+  status: ActionStatus;
+  refId: string | null;
+  createdAt: string;
+  processedAt: string | null;
+  processedBy: string | null;
+}
+
+export interface PaymentRecord {
+  id: string;
+  userId: string;
+  userName?: string;
+  userEmail?: string;
+  planId: string;
+  planName: string;
+  amount: number;
+  currency: string;
+  coin: 'ethereum' | 'bitcoin' | 'solana' | 'tron';
+  coinName: string;
+  symbol: string;
+  network: string;
+  address: string;
+  amountCrypto?: string;
+  amountAtomic?: string;
+  displayDecimals?: number;
+  rateUsd?: number;
+  expiresAt?: string | null;
+  txHash?: string | null;
+  paidAt?: string | null;
+  confirmations?: number | null;
+  sweepStatus?: 'pending' | 'sent' | 'skipped' | 'failed' | 'deferred' | 'not_configured' | null;
+  sweepTxHash?: string | null;
+  sweptAt?: string | null;
+  sweepError?: string | null;
+  sweepAttempts?: number;
+  status: PaymentStatus;
+  createdAt: string;
+  updatedAt?: string;
 }
 
 export type DetailView = 'spend' | 'usage';
