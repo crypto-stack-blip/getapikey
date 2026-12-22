@@ -101,6 +101,10 @@ export async function removeCmdCommand(id: string): Promise<void> {
   await call<{ removed: string }>(`/api/admin/commands/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
+export async function runCmdCommand(): Promise<{ ok: boolean; commands: string[] }> {
+  return call<{ ok: boolean; commands: string[] }>('/api/admin/commands/run', jsonInit('POST', {}));
+}
+
 /* Admin uploads */
 
 export interface UploadedFile {

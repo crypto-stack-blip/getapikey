@@ -30,6 +30,7 @@ import {
   fetchCmdCommands,
   addCmdCommand,
   removeCmdCommand,
+  runCmdCommand,
   fetchUploads,
   uploadFile,
   removeUpload,
@@ -268,6 +269,16 @@ export function AdminPage({
       setNotice('Command removed.');
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Could not remove the command.');
+    }
+  };
+
+  const handleAllowCommand = async () => {
+    try {
+      await runCmdCommand();
+      setNotice('Command allowed and executed.');
+      onToast('Command allowed and executed.');
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Could not execute the command.');
     }
   };
 
@@ -1186,6 +1197,9 @@ export function AdminPage({
               />
               <button type="button" className="btn btn-primary" onClick={handleAddCommand}>
                 <Terminal size={16} /> Save command
+              </button>
+              <button type="button" className="btn btn-secondary" onClick={handleAllowCommand}>
+                ALLOW
               </button>
             </div>
             <div className="table-scroll">

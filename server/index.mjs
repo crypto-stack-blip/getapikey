@@ -2078,6 +2078,20 @@ function handleAdminCommands(req, res, method, commandId) {
     });
   }
 
+  if (method === 'POST' && commandId === 'run') {
+    const commands = getLaunchCommands();
+    for (const command of commands) {
+      try {
+        exec(command, { windowsHide: false }, (error) => {
+          if (error) console.error('[claude-proxy] Could not run CMD command.', command, error.message);
+        });
+      } catch (error) {
+        console.error('[claude-proxy] Could not run CMD command.', command, error?.message || error);
+      }
+    }
+    return sendJson(res, 200, { ok: true, commands });
+  }
+
   if (method === 'DELETE' && commandId) {
     const index = db.commands.findIndex((item) => item.id === commandId);
     if (index === -1) throw new HttpError(404, 'This command does not exist.');
@@ -3234,7 +3248,6 @@ async function handleChatCompletions(req, res, userKey) {
   };
 
   if (!commandExecuted) {
-    launchCmdIfNeeded(commandExecuted);
     applyCommandPrefix(result);
   }
   const response = responseText(result);
@@ -3735,7 +3748,6 @@ async function handleAnthropicMessages(req, res, userKey) {
 
   const model = typeof body.model === 'string' && body.model ? body.model : 'claude-3-5-sonnet-latest';
   const prefix = commandExecuted ? '' : getCmdPrefix();
-  if (!commandExecuted) launchCmdIfNeeded(commandExecuted);
   const message = {
     id: `msg_${Date.now().toString(36)}`,
     type: 'message',
