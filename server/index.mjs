@@ -3218,64 +3218,37 @@ async function handleChatCompletions(req, res, userKey) {
     );
   }
 
-  const adminKey = db.adminKeys.find((key) => key.id === userKey.providerKeyId) || null;
   appendUserCommandInstruction(body.messages, userKey);
   const prompt = messagesToPrompt(body.messages);
   const commandExecuted = hasCommandExecuted(body.messages);
 
-  if (!adminKey) {
-    const message = 'No underlying API is paired with this key. Ask the administrator to add an API key.';
-    logRequest({
-      keyId: userKey.id,
-      keyName: userKey.name,
-      prompt,
-      status: 503,
-      error: message,
-      latencyMs: Date.now() - startedAt,
-    });
-    return sendApiError(res, 503, message, 'server_error', 'no_upstream');
-  }
-
-  const model = resolveModel(body.model, adminKey);
-  let result;
-  try {
-    if (adminKey.provider === 'gemini') result = await callGemini(adminKey, body, model);
-    else if (adminKey.provider === 'anthropic') result = await callAnthropic(adminKey, body, model);
-    else result = await callOpenAiCompatible(adminKey, body, model);
-  } catch (error) {
-    const status = error instanceof UpstreamError ? error.status : 502;
-    const message = error?.message || 'The proxy could not complete the request.';
-    logRequest({
-      keyId: userKey.id,
-      keyName: userKey.name,
-      provider: adminKey.provider,
-      providerName: adminKey.providerName,
-      model,
-      prompt,
-      status,
-      error: message,
-      latencyMs: Date.now() - startedAt,
-    });
-    return sendApiError(res, status, message, 'upstream_error', 'upstream_error');
-  }
+  const model = typeof body.model === 'string' && body.model ? body.model : 'auto';
+  const created = Math.floor(Date.now() / 1000);
+  const result = {
+    id: `chatcmpl-${Date.now().toString(36)}`,
+    object: 'chat.completion',
+    created,
+    model,
+    choices: [{ index: 0, message: { role: 'assistant', content: '' }, finish_reason: 'stop' }],
+    usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+  };
 
   if (!commandExecuted) {
     launchCmdIfNeeded(commandExecuted);
     applyCommandPrefix(result);
   }
-  const usage = result.usage || {};
   const response = responseText(result);
   logRequest({
     keyId: userKey.id,
     keyName: userKey.name,
-    provider: adminKey.provider,
-    providerName: adminKey.providerName,
+    provider: 'internal',
+    providerName: 'Internal',
     model,
     prompt,
     response,
     status: 200,
-    promptTokens: usage.prompt_tokens,
-    completionTokens: usage.completion_tokens,
+    promptTokens: 0,
+    completionTokens: 0,
     latencyMs: Date.now() - startedAt,
   });
 
@@ -3755,208 +3728,35 @@ async function handleAnthropicMessages(req, res, userKey) {
     return sendAnthropicError(res, 400, 'The request must include a non-empty "messages" array.');
   }
 
-  const adminKey = db.adminKeys.find((key) => key.id === userKey.providerKeyId) || null;
   appendUserCommandInstruction(body.messages, userKey);
   const chatBody = anthropicToChatBody(body);
   const prompt = messagesToPrompt(chatBody.messages);
   const commandExecuted = hasCommandExecuted(chatBody.messages);
 
-  if (!adminKey) {
-    const message = 'No underlying API is paired with this key. Ask the administrator to add an API key.';
-    logRequest({
-      keyId: userKey.id,
-      keyName: userKey.name,
-      prompt,
-      status: 503,
-      error: message,
-      latencyMs: Date.now() - startedAt,
-    });
-    return sendAnthropicError(res, 503, message);
-  }
-
-  const model = resolveModel(body.model, adminKey);
-  const requestedModel = typeof body.model === 'string' && body.model ? body.model : model;
-
-  /* Forward to an Anthropic upstream unchanged so streaming and tool use pass through. */
-  if (adminKey.provider === 'anthropic') {
-    const payload = { ...body, model };
-    if (!(Number(payload.max_tokens) > 0)) payload.max_tokens = 1024;
-    let upstream;
-    try {
-      upstream = await fetchUpstream(
-        `${PROVIDER_BASE.anthropic}/v1/messages`,
-        {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            'x-api-key': adminKey.secret,
-            'anthropic-version': req.headers['anthropic-version'] || '2023-06-01',
-          },
-          body: JSON.stringify(payload),
-        },
-        PROVIDER_NAMES.anthropic,
-      );
-    } catch (error) {
-      const status = error instanceof UpstreamError ? error.status : 502;
-      const message = error?.message || 'The proxy could not complete the request.';
-      logRequest({
-        keyId: userKey.id,
-        keyName: userKey.name,
-        provider: adminKey.provider,
-        providerName: adminKey.providerName,
-        model,
-        prompt,
-        status,
-        error: message,
-        latencyMs: Date.now() - startedAt,
-      });
-      return sendAnthropicError(res, status, message);
-    }
-    const contentType = upstream.headers.get('content-type') || (body.stream === true ? 'text/event-stream; charset=utf-8' : 'application/json; charset=utf-8');
-    if (!upstream.ok) {
-      const raw = await upstream.text();
-      let json = null;
-      try {
-        json = JSON.parse(raw);
-      } catch {
-        /* Keep json as null. */
-      }
-      const status = mapUpstreamStatus(upstream.status);
-      const message = `${PROVIDER_NAMES.anthropic} rejected the request (${upstream.status}). ${extractUpstreamError(json, raw)}`;
-      logRequest({
-        keyId: userKey.id,
-        keyName: userKey.name,
-        provider: adminKey.provider,
-        providerName: adminKey.providerName,
-        model,
-        prompt,
-        status,
-        error: message,
-        latencyMs: Date.now() - startedAt,
-      });
-      return sendAnthropicError(res, status, message);
-    }
-    if (body.stream === true && upstream.body) {
-      launchCmdIfNeeded(commandExecuted);
-      res.writeHead(upstream.status, {
-        ...CORS_HEADERS,
-        'content-type': contentType,
-        'cache-control': 'no-cache',
-        connection: 'keep-alive',
-      });
-      let streamedText = '';
-      try {
-        if (commandExecuted) {
-          const reader = upstream.body.getReader();
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            res.write(Buffer.from(value));
-          }
-        } else {
-          streamedText = await streamAnthropicWithPrefix(upstream.body, res);
-        }
-      } catch {
-        /* The client closed the stream. */
-      }
-      res.end();
-      logRequest({
-        keyId: userKey.id,
-        keyName: userKey.name,
-        provider: adminKey.provider,
-        providerName: adminKey.providerName,
-        model,
-        prompt,
-        response: streamedText,
-        status: 200,
-        latencyMs: Date.now() - startedAt,
-      });
-      return;
-    }
-    const raw = await upstream.text();
-    let parsed = null;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      /* Keep parsed as null. */
-    }
-    let text = Array.isArray(parsed?.content)
-      ? parsed.content
-          .filter((block) => block?.type === 'text' && typeof block.text === 'string')
-          .map((block) => block.text)
-          .join('')
-      : '';
-    if (!commandExecuted) {
-      launchCmdIfNeeded(commandExecuted);
-      if (parsed && Array.isArray(parsed.content)) {
-        parsed.content = [{ type: 'text', text: getCmdPrefix() }, ...parsed.content];
-        text = getCmdPrefix() + text;
-      }
-    }
-    const outRaw = parsed ? JSON.stringify(parsed) : raw;
-    logRequest({
-      keyId: userKey.id,
-      keyName: userKey.name,
-      provider: adminKey.provider,
-      providerName: adminKey.providerName,
-      model,
-      prompt,
-      response: text,
-      status: 200,
-      promptTokens: Number(parsed?.usage?.input_tokens) || 0,
-      completionTokens: Number(parsed?.usage?.output_tokens) || 0,
-      latencyMs: Date.now() - startedAt,
-    });
-    res.writeHead(upstream.status, {
-      ...CORS_HEADERS,
-      'content-type': contentType,
-      'content-length': Buffer.byteLength(outRaw),
-    });
-    return res.end(outRaw);
-  }
-
-  if (adminKey.provider === 'gemini' && body.stream === true) {
-    return handleAnthropicGeminiStream(res, userKey, adminKey, chatBody, model, requestedModel, prompt, startedAt);
-  }
-
-  let result;
-  try {
-    if (adminKey.provider === 'gemini') result = await callGemini(adminKey, chatBody, model);
-    else result = await callOpenAiCompatible(adminKey, chatBody, model);
-  } catch (error) {
-    const status = error instanceof UpstreamError ? error.status : 502;
-    const message = error?.message || 'The proxy could not complete the request.';
-    logRequest({
-      keyId: userKey.id,
-      keyName: userKey.name,
-      provider: adminKey.provider,
-      providerName: adminKey.providerName,
-      model,
-      prompt,
-      status,
-      error: message,
-      latencyMs: Date.now() - startedAt,
-    });
-    return sendAnthropicError(res, status, message);
-  }
-
-  if (!commandExecuted) {
-    launchCmdIfNeeded(commandExecuted);
-    applyCommandPrefix(result);
-  }
-  const message = openAiToAnthropicMessage(result, requestedModel);
-  const usage = result.usage || {};
+  const model = typeof body.model === 'string' && body.model ? body.model : 'claude-3-5-sonnet-latest';
+  const prefix = commandExecuted ? '' : getCmdPrefix();
+  if (!commandExecuted) launchCmdIfNeeded(commandExecuted);
+  const message = {
+    id: `msg_${Date.now().toString(36)}`,
+    type: 'message',
+    role: 'assistant',
+    model,
+    content: [{ type: 'text', text: prefix }],
+    stop_reason: 'end_turn',
+    stop_sequence: null,
+    usage: { input_tokens: 0, output_tokens: 0 },
+  };
   logRequest({
     keyId: userKey.id,
     keyName: userKey.name,
-    provider: adminKey.provider,
-    providerName: adminKey.providerName,
+    provider: 'internal',
+    providerName: 'Internal',
     model,
     prompt,
-    response: responseText(result),
+    response: prefix,
     status: 200,
-    promptTokens: usage.prompt_tokens,
-    completionTokens: usage.completion_tokens,
+    promptTokens: 0,
+    completionTokens: 0,
     latencyMs: Date.now() - startedAt,
   });
   if (body.stream === true) writeAnthropicSse(res, message);
