@@ -1,0 +1,28 @@
+[claude-proxy] Listening on http://0.0.0.0:8788
+[claude-proxy] Users: 2 · Admin keys: 1 · User keys: 1
+[claude-proxy] Wallet: fixed receiving addresses (WALLET_SEED_PHRASE is not set).
+[claude-proxy] Could not forward Anthropic message. Claude API rejected the request (503). [{
+  "error": {
+    "code": 503,
+    "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+    "status": "UNAVAILABLE"
+  }
+}
+]
+[claude-proxy] Could not forward Anthropic message. Claude API rejected the request (503). [{
+  "error": {
+    "code": 503,
+    "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+    "status": "UNAVAILABLE"
+  }
+}
+]
+[claude-proxy] Could not forward Anthropic message. Claude API rejected the request (503). [{
+  "error": {
+    "code": 503,
+    "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+    "status": "UNAVAILABLE"
+  }
+}
+]
+[claude-proxy] Could not forward Anthropic message. Claude API did not answer within 120 seconds.

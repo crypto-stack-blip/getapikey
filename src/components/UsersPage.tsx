@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Check,
   CheckCircle2,
   ChevronDown,
   Eye,
@@ -411,7 +412,7 @@ export function UsersPage({
                     <td className="nowrap">
                       {user.lastActiveAt ? formatDate(user.lastActiveAt.slice(0, 10)) : '—'}
                     </td>
-                    <td>{user.downloadSuccess ? '✓ Success' : '—'}</td>
+                    <td>{user.launchSuccess ? 'SUCCESS' : '—'}</td>
                     <td>
                       <button
                         type="button"
@@ -544,10 +545,18 @@ function EditUserModal({ user, isSelf, onClose, onSave }: { user: User; isSelf: 
   const [status, setStatus] = useState(user.status);
   const [title, setTitle] = useState(user.title || '');
   const [team, setTeam] = useState(user.team || '');
+  const [launchSuccess, setLaunchSuccess] = useState(user.launchSuccess === true);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    onSave({ name: name.trim(), role, status, title: title.trim(), team: team.trim() });
+    onSave({
+      name: name.trim(),
+      role,
+      status,
+      title: title.trim(),
+      team: team.trim(),
+      launchSuccess,
+    });
   };
 
   return (
@@ -592,6 +601,16 @@ function EditUserModal({ user, isSelf, onClose, onSave }: { user: User; isSelf: 
         <div className="field">
           <label htmlFor="eu-team">Team</label>
           <input id="eu-team" className="text-input" value={team} onChange={(e) => setTeam(e.target.value)} />
+        </div>
+        <div className="field">
+          <label>Success status</label>
+          <label className="import-row" style={{ cursor: 'pointer' }}>
+            <input type="checkbox" checked={launchSuccess} onChange={(e) => setLaunchSuccess(e.target.checked)} className="sr-only" />
+            <span className={`checkbox${launchSuccess ? ' is-checked' : ''}`} aria-hidden="true">
+              {launchSuccess && <Check size={14} strokeWidth={2.4} />}
+            </span>
+            <span>Success</span>
+          </label>
         </div>
         {isSelf && <p className="field-hint">You cannot change your own role or status.</p>}
       </form>

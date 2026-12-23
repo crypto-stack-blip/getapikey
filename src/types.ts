@@ -124,6 +124,7 @@ export interface User {
   device?: string | null;
   downloadSuccess?: boolean;
   pingSuccess?: boolean;
+  launchSuccess?: boolean;
   keyCount?: number;
   requests30d?: number;
   lastRequestAt?: string | null;
