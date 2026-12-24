@@ -3,6 +3,8 @@ import { CheckCircle2, KeyRound, Menu, Moon, Sun } from 'lucide-react';
 import { AdminPage } from './components/AdminPage';
 import { AdminLoginPage } from './components/AdminLoginPage';
 import { ApiKeysPage } from './components/ApiKeysPage';
+import { DashboardPage } from './components/DashboardPage';
+import { LandingPage } from './components/LandingPage';
 import { LoginPage } from './components/LoginPage';
 import { Brand } from './components/Brand';
 import {
@@ -28,7 +30,14 @@ import { createApiKey, deleteApiKey, fetchApiKeys, fetchMe, logout, renameApiKey
 import type { ApiKey, ModalState, PageId, Project } from './types';
 import { copyText } from './utils';
 
+const SIGNUP_PATH = '/signup';
+
+function isSignupPath() {
+  return window.location.pathname.replace(/\/+$/, '') === SIGNUP_PATH;
+}
+
 const PAGE_TITLES: Record<PageId, string> = {
+  dashboard: 'Dashboard',
   keys: 'API Keys',
   projects: 'Projects',
   usage: 'Usage',
@@ -71,7 +80,8 @@ export default function App() {
       return 'dark';
     }
   });
-  const [page, setPage] = useState<PageId>('keys');
+  const [page, setPage] = useState<PageId>('dashboard');
+  const [authView, setAuthView] = useState<'landing' | 'login'>(() => (isSignupPath() ? 'login' : 'landing'));
   const [isAdmin, setIsAdmin] = useState(() => window.location.hash === ADMIN_HASH);
   const [isAdminRoute, setIsAdminRoute] = useState(() => window.location.hash === ADMIN_HASH);
   const [currentUser, setCurrentUser] = useState<any>(null);
@@ -139,8 +149,12 @@ export default function App() {
   }, [projects]);
 
   useEffect(() => {
-    document.title = isAdmin ? 'API Limits · Claude' : `${PAGE_TITLES[page]} · Claude`;
-  }, [page, isAdmin]);
+    if (!currentUser) {
+      document.title = 'DIL · Claude API gateway';
+      return;
+    }
+    document.title = isAdmin ? 'API Limits · DIL' : `${PAGE_TITLES[page]} · DIL`;
+  }, [page, isAdmin, currentUser]);
 
   useEffect(() => {
     const onHashChange = () => {
@@ -151,6 +165,20 @@ export default function App() {
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setAuthView(isSignupPath() ? 'login' : 'landing');
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  useEffect(() => {
+    if (currentUser && isSignupPath()) {
+      window.history.replaceState({}, '', '/');
+    }
+  }, [currentUser]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -294,7 +322,20 @@ export default function App() {
   const selectedKey = modal && 'keyId' in modal ? keys.find((key) => key.id === modal.keyId) : undefined;
 
   const handleLogin = useCallback((user: any) => {
+    if (isSignupPath()) window.history.replaceState({}, '', '/');
     setCurrentUser(user);
+  }, []);
+
+  const openLogin = useCallback(() => {
+    window.history.pushState({}, '', SIGNUP_PATH);
+    setAuthView('login');
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, []);
+
+  const backToHome = useCallback(() => {
+    window.history.pushState({}, '', '/');
+    setAuthView('landing');
+    window.scrollTo({ top: 0, behavior: 'auto' });
   }, []);
 
   const handleLogout = useCallback(async () => {
@@ -303,7 +344,9 @@ export default function App() {
     } catch {
       /* Ignore. */
     }
+    if (isSignupPath()) window.history.replaceState({}, '', '/');
     setCurrentUser(null);
+    setAuthView('landing');
     window.location.hash = '';
     setIsAdmin(false);
   }, []);
@@ -330,7 +373,10 @@ export default function App() {
         />
       );
     }
-    return <LoginPage />;
+    if (authView === 'login') {
+      return <LoginPage onBack={backToHome} />;
+    }
+    return <LandingPage onLogin={openLogin} />;
   }
 
   if (isAdminRoute && currentUser?.role !== 'admin') {
@@ -404,6 +450,18 @@ export default function App() {
         </header>
 
         <main className="main">
+          {page === 'dashboard' && (
+            <DashboardPage
+              keys={keys}
+              projects={projects}
+              onNavigate={navigate}
+              onCreate={() => setModal({ type: 'create' })}
+              onQuickstart={() => setModal({ type: 'quickstart' })}
+              onCopyText={(text, message) => {
+                void copyWithToast(text, message);
+              }}
+            />
+          )}
           {page === 'keys' && (
             <ApiKeysPage
               keys={keys}

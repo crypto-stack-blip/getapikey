@@ -1,12 +1,12 @@
 import {
   BarChart3,
   Bell,
-  ChevronLeft,
   CircleDollarSign,
   CreditCard,
   Folder,
   Gauge,
   KeyRound,
+  LayoutDashboard,
   LogOut,
   Moon,
   PanelLeftClose,
@@ -47,6 +47,7 @@ const SECTIONS: { label: string; items: NavItem[] }[] = [
   {
     label: 'Project',
     items: [
+      { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
       { id: 'keys', label: 'API Keys', icon: KeyRound },
       { id: 'projects', label: 'Projects', icon: Folder },
     ],
@@ -115,11 +116,6 @@ export function Sidebar({
         </div>
 
         <div className="sidebar-scroll">
-          <button type="button" className="back-link" onClick={() => go('keys')}>
-            <ChevronLeft size={16} />
-            {!collapsed && <span>Dashboard</span>}
-          </button>
-
           {SECTIONS.map((section) => (
             <div className="nav-section" key={section.label}>
               {!collapsed && <div className="nav-label">{section.label}</div>}

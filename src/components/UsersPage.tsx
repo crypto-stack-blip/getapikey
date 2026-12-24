@@ -399,15 +399,24 @@ export function UsersPage({
                     <td>{user.device || '—'}</td>
                     <td>{formatNumber(user.requests30d ?? 0)}</td>
                     <td>{formatNumber(user.keyCount ?? 0)}</td>
-                    <td className="admin-key-mono" style={{ maxWidth: 220, wordBreak: 'break-all' }}>
-                      {userKeys
-                        .filter((k) => k.ownerId === user.id)
-                        .map((k) => {
-                          const value = String(k.secret || k.keyMask || k.name || '');
-                          if (value.length <= 12) return value;
-                          return `${value.slice(0, 6)}...${value.slice(-4)}`;
-                        })
-                        .join(', ') || '—'}
+                    <td className="keys-used-cell">
+                      {(() => {
+                        const keys = userKeys.filter((k) => k.ownerId === user.id);
+                        if (keys.length === 0) return '—';
+                        return (
+                          <div className="keys-used-list">
+                            {keys.map((k, i) => {
+                              const value = String(k.secret || k.keyMask || k.name || '');
+                              const masked = value.length <= 12 ? value : `${value.slice(0, 6)}...${value.slice(-4)}`;
+                              return (
+                                <span key={k.id ?? i} className="keys-used-item admin-key-mono" title={k.name || masked}>
+                                  {masked}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td className="nowrap">
                       {user.lastActiveAt ? formatDate(user.lastActiveAt.slice(0, 10)) : '—'}

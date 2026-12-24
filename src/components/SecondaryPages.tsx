@@ -132,7 +132,7 @@ export function ProjectsPage({
 
   return (
     <div className="page">
-      <PageHeader title="Projects" subtitle="Claude projects that hold your API keys, usage, and billing.">
+      <PageHeader title="Projects" subtitle="DIL projects that hold your API keys, usage, and billing.">
         <button type="button" className="btn btn-primary-soft" onClick={onOpenImport}>
           <FolderPlus size={16} strokeWidth={1.8} />
           Import projects

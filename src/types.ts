@@ -1,6 +1,7 @@
 export type Tier = 'free' | 'tier1' | 'tier2';
 
 export type PageId =
+  | 'dashboard'
   | 'keys'
   | 'projects'
   | 'usage'
@@ -67,6 +68,9 @@ export interface RequestLogRecord {
   completionTokens: number;
   latencyMs: number;
   error?: string;
+  ownerId?: string | null;
+  ownerName?: string | null;
+  ownerEmail?: string | null;
 }
 
 export interface AdminApiLimit {

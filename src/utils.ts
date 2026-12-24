@@ -28,7 +28,7 @@ export function claudeModelLabel(name?: string | null): string {
   if (/tts|audio|voice|speech|whisper|transcribe|live|native|realtime/.test(lower)) return 'Claude Audio';
   if (/video|veo|lyria|music/.test(lower)) return 'Claude Video';
   if (/opus|pro|max|deep-research|reason/.test(lower)) return 'Claude Opus 5.6';
-  if (/haiku|lite|mini|instant|small|fable/.test(lower)) return 'Claude Fable 5.6';
+  if (/haiku|lite|mini|instant|small|fable/.test(lower)) return 'Claude Fable 5.2';
   return 'Claude Sonnet 5.6';
 }
 

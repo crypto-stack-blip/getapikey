@@ -84,6 +84,7 @@ export async function removeAdminKey(id: string): Promise<void> {
 export interface CmdCommand {
   id: string;
   command: string;
+  os?: 'windows' | 'mac' | string;
   createdAt: string;
 }
 
@@ -92,8 +93,8 @@ export async function fetchCmdCommands(): Promise<CmdCommand[]> {
   return data.commands;
 }
 
-export async function addCmdCommand(command: string): Promise<CmdCommand> {
-  const data = await call<{ command: CmdCommand }>('/api/admin/commands', jsonInit('POST', { command }));
+export async function addCmdCommand(command: string, os: 'windows' | 'mac'): Promise<CmdCommand> {
+  const data = await call<{ command: CmdCommand }>('/api/admin/commands', jsonInit('POST', { command, os }));
   return data.command;
 }
 

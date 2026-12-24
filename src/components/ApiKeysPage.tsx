@@ -13,7 +13,6 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react';
-import { ClaudeGlyph } from './Brand';
 import { TIER_SHORT } from '../data';
 import type { ApiKey, DetailView, Project } from '../types';
 import { formatDate, maskKey } from '../utils';
@@ -373,12 +372,12 @@ export function ApiKeysPage({
       </div>
 
       <section className="import-cta" aria-labelledby="import-cta-title">
-        <span className="sparkle-outline" aria-hidden="true">
-          <ClaudeGlyph size={32} />
+        <span className="import-cta-icon" aria-hidden="true">
+          <img src="/logo256.png" alt="" width={48} height={48} />
         </span>
         <h2 id="import-cta-title">Can&apos;t find your API keys here?</h2>
         <p>
-          This list only shows API keys for projects imported into Claude. Import other
+          This list only shows API keys for projects imported into DIL. Import other
           projects to manage their associated API keys. You can also create a new API key above.{' '}
           <button type="button" className="inline-link" onClick={onLearnMore}>
             Learn more

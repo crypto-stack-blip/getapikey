@@ -140,7 +140,7 @@ interface CreateKeyModalProps {
 
 export function CreateKeyModal({ projects, defaultProjectId, onClose, onCreate }: CreateKeyModalProps) {
   const imported = useMemo(() => projects.filter((project) => project.imported), [projects]);
-  const [name, setName] = useState('Claude API Key');
+  const [name, setName] = useState('DIL API Key');
   const [projectId, setProjectId] = useState(
     imported.find((project) => project.id === defaultProjectId)?.id ?? imported[0]?.id ?? '',
   );
@@ -455,7 +455,7 @@ export function ImportProjectsModal({
   return (
     <Modal
       title="Import projects"
-      subtitle="Choose projects to manage in Claude. Their API keys will appear on the API Keys page."
+      subtitle="Choose projects to manage in DIL. Their API keys will appear on the API Keys page."
       onClose={onClose}
       footer={
         <>
@@ -797,6 +797,7 @@ export function KeyDetailModal({
 /* ------------------------------------------------------------------ */
 
 const SEARCH_PAGES: { id: PageId; label: string; group: string; icon: LucideIcon }[] = [
+  { id: 'dashboard', label: 'Dashboard', group: 'Project', icon: BarChart3 },
   { id: 'keys', label: 'API Keys', group: 'Project', icon: KeyRound },
   { id: 'projects', label: 'Projects', group: 'Project', icon: Folder },
   { id: 'usage', label: 'Usage', group: 'Usage & billing', icon: BarChart3 },

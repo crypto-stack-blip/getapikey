@@ -15,7 +15,7 @@ export const TIER_SHORT: Record<Tier, string> = {
 export const initialProjects: Project[] = [
   {
     id: 'proj-starter',
-    name: 'Claude Starter',
+    name: 'DIL Starter',
     description: 'Default project for prototypes and quick tests.',
     tier: 'free',
     created: '2025-08-22',
@@ -90,7 +90,7 @@ export const initialProjects: Project[] = [
 export const initialKeys: ApiKey[] = [
   {
     id: 'key-1',
-    name: 'Claude API Key',
+    name: 'DIL API Key',
     secret: 'sk-ant-D9xK2mQ7vL4nR8tW3yB6cF1hJ5pZ0eUa4f7a',
     projectId: 'proj-starter',
     created: '2025-08-22',
@@ -159,7 +159,7 @@ export const usageModels = [
   { model: 'Claude Opus 5.6', requests: 118420, input: '18.4M', output: '2.1M', cost: '$38.12', share: 42 },
   { model: 'Claude Sonnet 5.6', requests: 96410, input: '12.8M', output: '3.6M', cost: '$14.26', share: 34 },
   { model: 'Claude Opus 5.6', requests: 38940, input: '6.2M', output: '0.9M', cost: '$9.84', share: 14 },
-  { model: 'Claude Fable 5.6', requests: 24180, input: '3.1M', output: '0.8M', cost: '$2.18', share: 8 },
+  { model: 'Claude Fable 5.2', requests: 24180, input: '3.1M', output: '0.8M', cost: '$2.18', share: 8 },
   { model: 'Claude Embeddings', requests: 14230, input: '1.4M', output: '—', cost: '$0.21', share: 2 },
 ];
 
@@ -167,7 +167,7 @@ export const rateLimits = [
   { model: 'Claude Opus 5.6', rpm: 68, rpmLimit: 100, tpm: 71, rpd: 42, status: 'Healthy' },
   { model: 'Claude Sonnet 5.6', rpm: 54, rpmLimit: 200, tpm: 46, rpd: 31, status: 'Healthy' },
   { model: 'Claude Opus 5.6', rpm: 22, rpmLimit: 50, tpm: 38, rpd: 48, status: 'Healthy' },
-  { model: 'Claude Fable 5.6', rpm: 12, rpmLimit: 300, tpm: 8, rpd: 14, status: 'Healthy' },
+  { model: 'Claude Fable 5.2', rpm: 12, rpmLimit: 300, tpm: 8, rpd: 14, status: 'Healthy' },
   { model: 'Claude Embeddings', rpm: 96, rpmLimit: 100, tpm: 84, rpd: 57, status: 'Near limit' },
 ];
 
@@ -177,7 +177,7 @@ export const requestLogs = [
   { id: 'req_6a0e52', time: 'Today, 14:30:19', model: 'Claude Sonnet 5.6', key: 'Production backend', status: 429, latency: 41, tokens: '0' },
   { id: 'req_59d417', time: 'Today, 14:29:57', model: 'Claude Opus 5.6', key: 'Production backend', status: 200, latency: 884, tokens: '2,102' },
   { id: 'req_48c306', time: 'Today, 14:28:12', model: 'Claude Opus 5.6', key: 'Mobile app (beta)', status: 200, latency: 1024, tokens: '1,730' },
-  { id: 'req_37b204', time: 'Today, 14:27:36', model: 'Claude Fable 5.6', key: 'Website chat widget', status: 200, latency: 212, tokens: '418' },
+  { id: 'req_37b204', time: 'Today, 14:27:36', model: 'Claude Fable 5.2', key: 'Website chat widget', status: 200, latency: 212, tokens: '418' },
   { id: 'req_26a198', time: 'Today, 14:26:05', model: 'Claude Opus 5.6', key: 'Content studio', status: 200, latency: 705, tokens: '986' },
   { id: 'req_159083', time: 'Today, 14:25:41', model: 'Claude Embeddings', key: 'Notebook experiments', status: 200, latency: 96, tokens: '512' },
 ];
@@ -192,7 +192,7 @@ const OWNERS = {
 };
 
 const PRIYA_APIS = ['Claude Opus 5.6', 'Claude Opus 5.6', 'Claude Embeddings'];
-const MARCUS_APIS = ['Claude Sonnet 5.6', 'Claude Fable 5.6'];
+const MARCUS_APIS = ['Claude Sonnet 5.6', 'Claude Fable 5.2'];
 const DANIEL_APIS = ['Vision Preview', 'Audio Preview', 'Live API'];
 const SOFIA_APIS = ['Fine-tuning API'];
 
@@ -226,7 +226,7 @@ export const adminApiLimits: AdminApiLimit[] = [
   },
   {
     id: 'lim-4',
-    api: 'Claude Fable 5.6',
+    api: 'Claude Fable 5.2',
     usage: 24180,
     limit: 300000,
     owner: OWNERS.marcus,
