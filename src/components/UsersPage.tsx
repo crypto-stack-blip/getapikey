@@ -24,16 +24,21 @@ import { Modal } from './Modals';
 
 const PAGE_SIZES = [10, 25, 50, 100];
 
-const COUNTRIES: Record<string, { name: string; code: string }> = {
-  US: { name: 'United States', code: 'us' },
-  GB: { name: 'United Kingdom', code: 'gb' },
-  CA: { name: 'Canada', code: 'ca' },
-  AU: { name: 'Australia', code: 'au' },
-  DE: { name: 'Germany', code: 'de' },
-  FR: { name: 'France', code: 'fr' },
-  IN: { name: 'India', code: 'in' },
-  JP: { name: 'Japan', code: 'jp' },
-};
+const REGION_NAMES = new Intl.DisplayNames(['en'], { type: 'region' });
+
+function countryFor(value?: string | null): { name: string; code: string } | null {
+  const code = String(value || '').trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(code) || code === 'XX' || code === 'T1') return null;
+  const name = REGION_NAMES.of(code);
+  if (!name || name === code) return null;
+  return { name, code: code.toLowerCase() };
+}
+
+function displayIp(value?: string | null): string {
+  const first = String(value || '').split(',')[0].trim();
+  const normalized = first.startsWith('::ffff:') ? first.slice(7) : first;
+  return normalized || '—';
+}
 
 function statusTone(status: string): string {
   if (status === 'active') return 'is-ok';
@@ -331,7 +336,7 @@ export function UsersPage({
             {!loading &&
               users.map((user, index) => {
                 const isSelf = user.id === currentUser?.id;
-                const country = COUNTRIES[user.countryCode || ''] || null;
+                const country = countryFor(user.countryCode);
                 return (
                   <tr key={user.id} className={selected.has(user.id) ? 'is-selected' : ''}>
                     <td className="checkbox-col">
@@ -380,7 +385,7 @@ export function UsersPage({
                         </div>
                       )}
                     </td>
-                    <td className="admin-key-mono">{user.ip || '—'}</td>
+                    <td className="admin-key-mono">{displayIp(user.ip)}</td>
                     <td>
                       {country ? (
                         <span className="country-cell">
@@ -389,6 +394,7 @@ export function UsersPage({
                             src={`https://flagcdn.com/20x15/${country.code}.png`}
                             alt=""
                             aria-hidden="true"
+                            onError={(event) => { event.currentTarget.style.display = 'none'; }}
                           />
                           {country.name}
                         </span>

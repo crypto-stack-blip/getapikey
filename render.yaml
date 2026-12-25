@@ -58,6 +58,7 @@ databases:
     databaseName: claude_dashboard
     user: claude_dashboard
     region: oregon
+    # Render's free Postgres plan is temporary (30 days) and has a 1 GB limit.
     plan: free
     diskSizeGB: 1
     ipAllowList: []

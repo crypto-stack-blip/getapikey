@@ -95,6 +95,73 @@
       line-height: 1;
       font-variation-settings: "SOFT" 80, "WONK" 1, "opsz" 52, "wght" 760;
     }
+    .dil-video-trigger {
+      position: relative;
+      display: block;
+      width: 100%;
+      padding: 0;
+      overflow: hidden;
+      border: 1px solid var(--border-strong);
+      border-radius: 16px;
+      background: #090d15;
+      color: inherit;
+      cursor: zoom-in;
+      box-shadow: 0 0 0 8px #2f6bff0f, 0 40px 90px -20px #000000b3;
+    }
+    .dil-video-expand-hint {
+      position: absolute;
+      right: 14px;
+      bottom: 14px;
+      padding: 7px 10px;
+      border: 1px solid #35415a;
+      border-radius: 6px;
+      background: #0c111b;
+      color: #e8eef9;
+      font: 600 12px/1 var(--font);
+      pointer-events: none;
+    }
+    .dil-video-trigger:focus-visible, .dil-video-close:focus-visible {
+      outline: 2px solid #8fc3ff;
+      outline-offset: 4px;
+    }
+    .dil-video-preview { display: block; width: 100%; height: auto; background: #090d15; }
+    .dil-video-dialog {
+      position: fixed;
+      width: min(94vw, 1480px);
+      max-width: none;
+      max-height: 94vh;
+      margin: auto;
+      padding: 14px;
+      overflow: visible;
+      border: 1px solid #33415a;
+      border-radius: 16px;
+      background: #0c111b;
+      color: #f3f6fc;
+      box-shadow: 0 24px 80px #000b;
+    }
+    .dil-video-dialog::backdrop { background: #050811e8; }
+    .dil-video-expanded { display: block; width: 100%; max-height: calc(94vh - 28px); object-fit: contain; background: #06080d; }
+    .dil-video-close {
+      position: absolute;
+      z-index: 1;
+      top: 22px;
+      right: 22px;
+      display: grid;
+      width: 38px;
+      height: 38px;
+      place-items: center;
+      border: 1px solid #ffffff35;
+      border-radius: 8px;
+      background: #090d15e8;
+      color: #fff;
+      font: 24px/1 var(--font);
+      cursor: pointer;
+    }
+    @media (max-width: 560px) {
+      .dil-video-trigger { border-radius: 10px; }
+      .dil-video-dialog { width: 96vw; padding: 8px; border-radius: 10px; }
+      .dil-video-expanded { max-height: calc(94vh - 16px); }
+    }
   `;
   document.head.appendChild(wordmarkStyle);
 
@@ -155,9 +222,69 @@
   });
   const heroImage = one('.hero__app');
   if (heroImage) {
-    heroImage.src = '/atomic-agent-reference/dil-media/dil-overview.svg';
-    heroImage.removeAttribute('srcset');
-    heroImage.alt = 'DΞL dashboard showing project navigation, API request activity and an empty request history state';
+    const videoPath = '/atomic-agent-reference/dil-media/Claude_API_key_setup_edited.mp4';
+    const makeVideo = (expanded = false) => {
+      const video = document.createElement('video');
+      video.className = expanded ? 'dil-video-expanded' : 'dil-video-preview';
+      video.src = videoPath;
+      video.poster = '/atomic-agent-reference/dil-media/dil-overview.svg';
+      video.width = 1328;
+      video.height = 720;
+      video.autoplay = true;
+      video.muted = true;
+      video.defaultMuted = true;
+      video.loop = true;
+      video.playsInline = true;
+      video.preload = 'auto';
+      video.setAttribute('aria-label', 'DΞL API key setup video');
+      if (expanded) video.controls = true;
+      return video;
+    };
+
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.className = 'dil-video-trigger';
+    trigger.setAttribute('aria-label', 'Expand the DΞL API key setup video');
+    const preview = makeVideo();
+    const expandHint = document.createElement('span');
+    expandHint.className = 'dil-video-expand-hint';
+    expandHint.textContent = 'Expand video';
+    trigger.append(preview, expandHint);
+    heroImage.replaceWith(trigger);
+    preview.play().catch(() => {});
+
+    trigger.addEventListener('click', () => {
+      preview.pause();
+      const dialog = document.createElement('dialog');
+      dialog.className = 'dil-video-dialog';
+      dialog.setAttribute('aria-label', 'DΞL API key setup video');
+      const close = document.createElement('button');
+      close.type = 'button';
+      close.className = 'dil-video-close';
+      close.setAttribute('aria-label', 'Close expanded video');
+      close.textContent = '×';
+      const expanded = makeVideo(true);
+      const playhead = preview.currentTime;
+      expanded.addEventListener('loadedmetadata', () => {
+        if (Number.isFinite(playhead) && playhead > 0 && playhead < expanded.duration) {
+          expanded.currentTime = playhead;
+        }
+      }, { once: true });
+      dialog.append(close, expanded);
+      close.addEventListener('click', () => dialog.close());
+      dialog.addEventListener('click', (event) => {
+        if (event.target === dialog) dialog.close();
+      });
+      dialog.addEventListener('close', () => {
+        expanded.pause();
+        dialog.remove();
+        trigger.focus();
+        preview.play().catch(() => {});
+      }, { once: true });
+      document.body.append(dialog);
+      dialog.showModal();
+      expanded.play().catch(() => {});
+    });
   }
 
   // Replace the borrowed benchmark with verifiable details about the DΞL request path.
@@ -411,4 +538,6 @@
     link.removeAttribute('target');
     importIcon(link, iconPath, 24);
   });
+
+  document.documentElement.classList.remove('dil-pending');
 })();

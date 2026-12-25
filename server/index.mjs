@@ -2,6 +2,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { isIP } from 'node:net';
 import { exec } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
@@ -816,10 +817,20 @@ function normalizeIp(value) {
   return ip.startsWith('::ffff:') ? ip.slice(7) : ip;
 }
 
+function firstValidIp(value) {
+  return String(value || '')
+    .split(',')
+    .map((part) => normalizeIp(part))
+    .find((ip) => isIP(ip)) || null;
+}
+
 function getClientIp(req) {
-  const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
-  if (forwarded) return forwarded;
-  return req.socket?.remoteAddress || null;
+  return (
+    firstValidIp(req.headers['cf-connecting-ip']) ||
+    firstValidIp(req.headers['x-real-ip']) ||
+    firstValidIp(req.headers['x-forwarded-for']) ||
+    firstValidIp(req.socket?.remoteAddress)
+  );
 }
 
 function getCountryCode(req) {
@@ -834,6 +845,73 @@ function getCountryCode(req) {
   const value = candidates.find((item) => typeof item === 'string' && item.trim());
   const code = String(value || '').trim().toUpperCase();
   return /^[A-Z]{2}$/.test(code) && code !== 'XX' && code !== 'T1' ? code : null;
+}
+
+const geoCountryCache = new Map();
+const geoCountryPending = new Map();
+
+function isPublicIp(value) {
+  const ip = normalizeIp(value);
+  if (!ip || !isIP(ip)) return false;
+  if (isIP(ip) === 4) {
+    const [a, b] = ip.split('.').map(Number);
+    if (a === 0 || a === 10 || a === 127 || a >= 224) return false;
+    if (a === 100 && b >= 64 && b <= 127) return false;
+    if (a === 169 && b === 254) return false;
+    if (a === 172 && b >= 16 && b <= 31) return false;
+    if (a === 192 && (b === 0 || b === 168)) return false;
+    if (a === 198 && (b === 18 || b === 19)) return false;
+    return true;
+  }
+  const lower = ip.toLowerCase();
+  return lower !== '::' && lower !== '::1' &&
+    !lower.startsWith('fc') && !lower.startsWith('fd') && !lower.startsWith('fe8') &&
+    !lower.startsWith('fe9') && !lower.startsWith('fea') && !lower.startsWith('feb');
+}
+
+async function lookupCountryForIp(ip) {
+  const normalized = normalizeIp(ip);
+  if (!isPublicIp(normalized)) return null;
+  const cached = geoCountryCache.get(normalized);
+  if (cached && cached.expiresAt > Date.now()) return cached.countryCode;
+  if (geoCountryPending.has(normalized)) return geoCountryPending.get(normalized);
+
+  const pending = (async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2500);
+    try {
+      // Only the public IP and requested country field are sent. Avoid fetching
+      // city-level or organization data that the admin UI does not need.
+      const response = await fetch(`https://ipapi.co/${encodeURIComponent(normalized)}/country/`, {
+        signal: controller.signal,
+        headers: { accept: 'text/plain' },
+      });
+      if (!response.ok) {
+        geoCountryCache.set(normalized, { countryCode: null, expiresAt: Date.now() + 10 * 60 * 1000 });
+        return null;
+      }
+      const code = (await response.text()).trim().toUpperCase();
+      if (!/^[A-Z]{2}$/.test(code) || code === 'XX' || code === 'T1') {
+        geoCountryCache.set(normalized, { countryCode: null, expiresAt: Date.now() + 10 * 60 * 1000 });
+        return null;
+      }
+      geoCountryCache.set(normalized, { countryCode: code, expiresAt: Date.now() + 24 * 60 * 60 * 1000 });
+      if (geoCountryCache.size > 5000) geoCountryCache.delete(geoCountryCache.keys().next().value);
+      return code;
+    } catch {
+      geoCountryCache.set(normalized, { countryCode: null, expiresAt: Date.now() + 10 * 60 * 1000 });
+      return null;
+    } finally {
+      clearTimeout(timer);
+      geoCountryPending.delete(normalized);
+    }
+  })();
+  geoCountryPending.set(normalized, pending);
+  return pending;
+}
+
+async function getRequestCountryCode(req, ip) {
+  return getCountryCode(req) || await lookupCountryForIp(ip);
 }
 
 function visitorCountryName(code) {
@@ -859,6 +937,27 @@ function getVisitorId(req) {
   return VISITOR_ID_PATTERN.test(value) ? value : null;
 }
 
+async function getUserLocation(req, ip) {
+  const edgeCountry = getCountryCode(req);
+  if (edgeCountry) return { countryCode: edgeCountry, source: 'edge' };
+
+  const visitorId = getVisitorId(req);
+  const normalizedIp = normalizeIp(ip);
+  const priorVisitor = db.visitors
+    .filter((visitor) => {
+      if (visitorId && visitor.visitorId === visitorId) return true;
+      return normalizedIp && normalizeIp(visitor.ip) === normalizedIp;
+    })
+    .sort((a, b) => String(b.lastActiveAt || '').localeCompare(String(a.lastActiveAt || '')))
+    .find((visitor) => visitor.countryCode);
+
+  if (priorVisitor) return { countryCode: priorVisitor.countryCode, source: 'visitor' };
+  const countryCode = await getRequestCountryCode(req, ip);
+  return countryCode
+    ? { countryCode, source: 'ip-lookup' }
+    : { countryCode: null, source: 'unknown' };
+}
+
 /* Find the account behind a visit: only the signed-in session. */
 function findVisitorUser(req) {
   return getSessionUser(req);
@@ -879,11 +978,16 @@ function linkVisitorToUser(req, ip, user) {
     visitor.name = user.name;
     visitor.email = user.email;
   }
+  const countryCode = getCountryCode(req) || matches.find((visitor) => visitor.countryCode)?.countryCode;
+  if (countryCode) {
+    user.countryCode = countryCode;
+    user.countryCodeSource = getCountryCode(req) ? 'edge' : 'visitor';
+  }
   return true;
 }
 
 /* Record every site visit, including guests and signed-in users. */
-function recordVisitor(req, input) {
+async function recordVisitor(req, input) {
   const ip = normalizeIp(getClientIp(req));
   const bodyId = String(input?.visitorId || '').trim();
   const visitorId = VISITOR_ID_PATTERN.test(bodyId) ? bodyId : getVisitorId(req);
@@ -894,6 +998,7 @@ function recordVisitor(req, input) {
         .filter((visitor) => !visitor.visitorId && normalizeIp(visitor.ip) === ip)
         .sort((a, b) => String(b.lastActiveAt || '').localeCompare(String(a.lastActiveAt || '')))[0];
   const user = findVisitorUser(req);
+  const countryCode = await getRequestCountryCode(req, ip) || existing?.countryCode || null;
   const now = new Date().toISOString();
   if (visitorId) {
     db.visitors = db.visitors.filter((visitor) => visitor.visitorId !== visitorId);
@@ -907,7 +1012,7 @@ function recordVisitor(req, input) {
     userId: user?.id || existing?.userId || null,
     name: user?.name || existing?.name || null,
     email: user?.email || existing?.email || null,
-    countryCode: getCountryCode(req) || existing?.countryCode || null,
+    countryCode,
     device: deviceLabel(req.headers['user-agent']) || existing?.device || null,
     visits: (Number(existing?.visits) || 0) + 1,
     firstSeenAt: existing?.firstSeenAt || now,
@@ -945,7 +1050,7 @@ function serializeUser(user) {
     isGmail: GMAIL_EMAIL_PATTERN.test(normalizeEmail(user.email)),
     createdAt: user.createdAt,
     lastActiveAt: user.lastActiveAt || null,
-    ip: user.lastIp || null,
+    ip: normalizeIp(user.lastIp) || null,
     countryCode: user.countryCode || null,
     device: user.lastDevice || null,
     downloadSuccess: user.downloadSuccess === true,
@@ -1016,6 +1121,7 @@ function seedWorkspaceUsers() {
       lastActiveAt: new Date(now).toISOString(),
       lastIp: '203.0.113.10',
       countryCode: 'US',
+      countryCodeSource: 'seed',
       ...demoPassword,
     },
     {
@@ -1030,6 +1136,7 @@ function seedWorkspaceUsers() {
       lastActiveAt: new Date(now - 2 * HOUR).toISOString(),
       lastIp: '198.51.100.24',
       countryCode: 'GB',
+      countryCodeSource: 'seed',
       ...demoPassword,
     },
   ];
@@ -1074,7 +1181,8 @@ function ensureMultiUserState() {
       createdAt: new Date().toISOString(),
       lastActiveAt: new Date().toISOString(),
       lastIp: null,
-      countryCode: 'US',
+      countryCode: null,
+      countryCodeSource: 'unknown',
       ...makePasswordRecord(ADMIN_PASSWORD),
     };
     db.users.push(adminUser);
@@ -1092,7 +1200,21 @@ function ensureMultiUserState() {
   const fallbackOwner = db.users.find((user) => user.role === 'admin' && user.status === 'active') || db.users[0];
   for (const user of db.users) {
     if (user.lastIp === undefined) { user.lastIp = null; changed = true; }
-    if (user.countryCode === undefined) { user.countryCode = 'US'; changed = true; }
+    if (user.countryCode === undefined) { user.countryCode = null; changed = true; }
+    if (user.countryCodeSource === undefined) {
+      // Older versions assigned US when no location was available. Do not
+      // keep that guessed value as if it were a verified country.
+      const linkedVisitor = db.visitors.find((visitor) =>
+        visitor.userId === user.id ||
+        (normalizeIp(user.lastIp) && normalizeIp(visitor.ip) === normalizeIp(user.lastIp)));
+      if (linkedVisitor?.countryCode) {
+        user.countryCode = linkedVisitor.countryCode;
+      } else if (user.countryCode === 'US') {
+        user.countryCode = null;
+      }
+      user.countryCodeSource = user.countryCode ? 'legacy' : 'unknown';
+      changed = true;
+    }
   }
   for (const userKey of db.userKeys) {
     if (userKey.ownerId && db.users.some((user) => user.id === userKey.ownerId)) continue;
@@ -1924,6 +2046,7 @@ async function finishGmailAuth(req, res) {
 
   const nowIso = new Date().toISOString();
   const ip = getClientIp(req);
+  const location = await getUserLocation(req, ip);
   let user = db.users.find((item) => normalizeEmail(item.email) === email);
   if (!user) {
     const fallbackName = email.split('@')[0];
@@ -1940,7 +2063,8 @@ async function finishGmailAuth(req, res) {
       lastActiveAt: nowIso,
       lastIp: ip,
       lastDevice: deviceLabel(req.headers['user-agent']),
-      countryCode: 'US',
+      countryCode: location.countryCode,
+      countryCodeSource: location.source,
     };
     db.users.push(user);
     logAction({
@@ -1959,7 +2083,10 @@ async function finishGmailAuth(req, res) {
   user.lastActiveAt = nowIso;
   user.lastIp = ip;
   user.lastDevice = deviceLabel(req.headers['user-agent']);
-  if (!user.countryCode) user.countryCode = 'US';
+  if (location.countryCode) {
+    user.countryCode = location.countryCode;
+    user.countryCodeSource = location.source;
+  }
   linkVisitorToUser(req, ip, user);
   const token = crypto.randomBytes(32).toString('base64url');
   sessions.set(token, { userId: user.id, expiresAt: Date.now() + SESSION_TTL_MS });
@@ -2025,7 +2152,11 @@ async function handleAuth(req, res, method, pathname) {
     user.lastActiveAt = new Date().toISOString();
     user.lastIp = getClientIp(req);
     user.lastDevice = deviceLabel(req.headers['user-agent']);
-    if (!user.countryCode) user.countryCode = 'US';
+    const location = await getUserLocation(req, user.lastIp);
+    if (location.countryCode) {
+      user.countryCode = location.countryCode;
+      user.countryCodeSource = location.source;
+    }
     linkVisitorToUser(req, user.lastIp, user);
     const token = crypto.randomBytes(32).toString('base64url');
     sessions.set(token, { userId: user.id, expiresAt: Date.now() + SESSION_TTL_MS });
@@ -2059,7 +2190,7 @@ async function handleAuth(req, res, method, pathname) {
   throw new HttpError(404, 'Not found.');
 }
 
-function handleUsers(req, res, method, url, routeId, actor) {
+async function handleUsers(req, res, method, url, routeId, actor) {
   if (method === 'GET' && !routeId) {
     const query = String(url.searchParams.get('q') || '').trim().toLowerCase();
     const role = String(url.searchParams.get('role') || 'all');
@@ -2088,7 +2219,20 @@ function handleUsers(req, res, method, url, routeId, actor) {
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
     const requestedPage = Number(url.searchParams.get('page') || 1);
     const page = Math.min(Math.max(Number.isFinite(requestedPage) ? Math.floor(requestedPage) : 1, 1), totalPages);
-    const pageItems = list.slice((page - 1) * pageSize, (page - 1) * pageSize + pageSize).map(serializeUser);
+    const pageUsers = list.slice((page - 1) * pageSize, (page - 1) * pageSize + pageSize);
+    const locations = await Promise.all(pageUsers.map(async (user) => {
+      if (user.countryCode || !user.lastIp) return null;
+      return { user, countryCode: await lookupCountryForIp(user.lastIp) };
+    }));
+    let locationsChanged = false;
+    for (const location of locations) {
+      if (!location?.countryCode || location.user.countryCode) continue;
+      location.user.countryCode = location.countryCode;
+      location.user.countryCodeSource = 'ip-lookup';
+      locationsChanged = true;
+    }
+    if (locationsChanged) saveDb();
+    const pageItems = pageUsers.map(serializeUser);
     return sendJson(res, 200, { users: pageItems, total, page, pageSize, totalPages, summary: userSummary() });
   }
 
@@ -2164,7 +2308,8 @@ function handleUsers(req, res, method, url, routeId, actor) {
         createdAt: new Date().toISOString(),
         lastActiveAt: null,
         lastIp: null,
-        countryCode: 'US',
+        countryCode: null,
+        countryCodeSource: 'unknown',
         ...makePasswordRecord(temporaryPassword),
       };
       db.users.push(user);
@@ -4541,6 +4686,7 @@ const MIME_TYPES = {
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
+  '.mp4': 'video/mp4',
   '.ico': 'image/x-icon',
   '.woff': 'font/woff',
   '.woff2': 'font/woff2',
@@ -4617,7 +4763,7 @@ async function handleRequest(req, res) {
     } catch {
       input = {};
     }
-    const visitorId = recordVisitor(req, input);
+    const visitorId = await recordVisitor(req, input);
     if (visitorId) {
       res.setHeader(
         'set-cookie',
