@@ -15,13 +15,13 @@ export function ClaudeGlyph({ size = 24 }: { size?: number }) {
 
 export function Brand({ compact = false }: BrandProps) {
   return (
-    <div className="brand" aria-label="DIL">
+    <div className="brand" aria-label="DΞL">
       <span className="logo-mark" aria-hidden="true">
         <img src="/logo256.png" alt="" width={28} height={28} />
       </span>
       {!compact && (
-        <span className="brand-name">
-          <strong>DIL</strong>
+        <span className="brand-name" aria-hidden="true">
+          <strong><span>D</span><span className="brand-name-xi">Ξ</span><span>L</span></strong>
         </span>
       )}
     </div>

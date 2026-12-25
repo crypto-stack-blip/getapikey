@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Check, Copy, FileText, Plus } from 'lucide-react';
-import { requestLogs, TIER_SHORT } from '../data';
-import { fetchMe } from '../lib/proxyApi';
-import type { ApiKey, Project } from '../types';
-import { formatMoney, formatNumber, seriesFor } from '../utils';
+import { TIER_SHORT } from '../data';
+import { fetchLogs, fetchMe } from '../lib/proxyApi';
+import type { ApiKey, Project, RequestLogRecord } from '../types';
+import { formatMoney, formatNumber } from '../utils';
 
 interface DashboardPageProps {
   keys: ApiKey[];
@@ -18,105 +18,177 @@ type Range = 7 | 14 | 30;
 
 const RANGES: Range[] = [7, 14, 30];
 
-function niceCeil(value: number): number {
-  if (value <= 0) return 1;
-  const exp = Math.pow(10, Math.floor(Math.log10(value)));
-  const f = value / exp;
-  const nf = f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10;
-  return nf * exp;
-}
-
 function compact(value: number): string {
-  if (value >= 1000) {
-    const k = value / 1000;
-    return `${k >= 10 ? Math.round(k) : k.toFixed(1)}k`;
-  }
-  return String(Math.round(value));
+  return new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(value);
 }
 
-function smoothPath(points: [number, number][]): string {
-  if (points.length < 2) return '';
-  let d = `M ${points[0][0]} ${points[0][1]}`;
-  for (let i = 0; i < points.length - 1; i += 1) {
-    const p0 = points[i - 1] ?? points[i];
-    const p1 = points[i];
-    const p2 = points[i + 1];
-    const p3 = points[i + 2] ?? p2;
-    const c1x = p1[0] + (p2[0] - p0[0]) / 6;
-    const c1y = p1[1] + (p2[1] - p0[1]) / 6;
-    const c2x = p2[0] - (p3[0] - p1[0]) / 6;
-    const c2y = p2[1] - (p3[1] - p1[1]) / 6;
-    d += ` C ${c1x.toFixed(1)} ${c1y.toFixed(1)}, ${c2x.toFixed(1)} ${c2y.toFixed(1)}, ${p2[0].toFixed(1)} ${p2[1].toFixed(1)}`;
-  }
-  return d;
+interface DailyRequests {
+  date: Date;
+  count: number;
 }
 
-function dayLabel(offsetFromToday: number): string {
-  if (offsetFromToday === 0) return 'Today';
-  const date = new Date();
-  date.setDate(date.getDate() - offsetFromToday);
-  return new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(date);
+function dayKey(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
-function RequestsChart({ values, range }: { values: number[]; range: Range }) {
+function dailyRequests(logs: RequestLogRecord[], range: Range): DailyRequests[] {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const days = Array.from({ length: range }, (_, index) => {
+    const date = new Date(today);
+    date.setDate(today.getDate() - (range - index - 1));
+    return { date, count: 0 };
+  });
+  const buckets = new Map(days.map((day) => [dayKey(day.date), day]));
+
+  logs.forEach((log) => {
+    const date = new Date(log.at);
+    if (!Number.isFinite(date.getTime())) return;
+    const bucket = buckets.get(dayKey(date));
+    if (bucket) bucket.count += 1;
+  });
+
+  return days;
+}
+
+function formatChartDate(date: Date, weekday = false): string {
+  return new Intl.DateTimeFormat('en-US', {
+    ...(weekday ? { weekday: 'short' as const } : {}),
+    month: 'short',
+    day: 'numeric',
+  }).format(date);
+}
+
+function formatLogTime(value: string): string {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return '—';
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(date);
+}
+
+function RequestsChart({ points, range }: { points: DailyRequests[]; range: Range }) {
+  const [activePoint, setActivePoint] = useState<number | null>(null);
   const width = 680;
-  const height = 236;
-  const padL = 46;
-  const padR = 10;
-  const padT = 16;
-  const padB = 28;
+  const height = 252;
+  const padL = 52;
+  const padR = 16;
+  const padT = 22;
+  const padB = 38;
   const innerW = width - padL - padR;
   const innerH = height - padT - padB;
   const baseY = padT + innerH;
 
-  const max = niceCeil(Math.max(...values, 1));
-  const step = innerW / Math.max(values.length - 1, 1);
-  const points: [number, number][] = values.map((value, index) => [
+  const observedMax = Math.max(...points.map((point) => point.count), 0);
+  const tickStep = observedMax <= 3 ? 1 : Math.ceil(observedMax / 4);
+  const axisMax = observedMax <= 3 ? Math.max(observedMax, 1) : tickStep * 4;
+  const step = innerW / Math.max(points.length - 1, 1);
+  const coordinates: [number, number][] = points.map((point, index) => [
     padL + index * step,
-    padT + innerH - (value / max) * innerH,
+    padT + innerH - (point.count / axisMax) * innerH,
   ]);
 
-  const line = smoothPath(points);
-  const last = points[points.length - 1];
+  const line = coordinates
+    .map(([x, y], index) => `${index === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`)
+    .join(' ');
+  const last = coordinates[coordinates.length - 1];
   const area = `${line} L ${last[0].toFixed(1)} ${baseY} L ${padL} ${baseY} Z`;
-  const ticks = [0, max / 3, (max * 2) / 3, max];
-  const midIndex = Math.floor((values.length - 1) / 2);
+  const ticks = Array.from({ length: Math.ceil(axisMax / tickStep) + 1 }, (_, index) => index * tickStep);
+  const labelIndices = Array.from(new Set([0, Math.floor((points.length - 1) / 2), points.length - 1]));
+  const selected = activePoint === null ? null : points[activePoint];
+  const selectedCoordinate = activePoint === null ? null : coordinates[activePoint];
 
   return (
-    <svg
-      className="dash-chart"
-      viewBox={`0 0 ${width} ${height}`}
-      role="img"
-      aria-label={`Requests per day over the last ${range} days`}
-    >
-      {ticks.map((tick) => {
-        const y = padT + innerH - (tick / max) * innerH;
-        return (
-          <g key={tick}>
-            <line x1={padL} x2={width - padR} y1={y} y2={y} className="dash-grid-line" />
-            <text x={padL - 10} y={y + 3.5} textAnchor="end" className="dash-axis-text">
-              {compact(tick)}
-            </text>
-          </g>
-        );
-      })}
+    <div className="dash-chart-wrap" onPointerLeave={() => setActivePoint(null)}>
+      <svg
+        className="dash-chart"
+        viewBox={`0 0 ${width} ${height}`}
+        role="img"
+        aria-label={`Logged requests per day over the last ${range} days`}
+      >
+        {ticks.map((tick) => {
+          const y = padT + innerH - (tick / axisMax) * innerH;
+          return (
+            <g key={tick}>
+              <line x1={padL} x2={width - padR} y1={y} y2={y} className="dash-grid-line" />
+              <text x={padL - 12} y={y + 3.5} textAnchor="end" className="dash-axis-text">
+                {compact(tick)}
+              </text>
+            </g>
+          );
+        })}
 
-      <path d={area} className="dash-area" />
-      <path d={line} className="dash-line" />
+        <path d={area} className="dash-area" />
+        {selectedCoordinate && (
+          <line
+            x1={selectedCoordinate[0]}
+            x2={selectedCoordinate[0]}
+            y1={padT}
+            y2={baseY}
+            className="dash-cursor-line"
+          />
+        )}
+        <path d={line} className="dash-line" />
 
-      <line x1={last[0]} x2={last[0]} y1={last[1]} y2={baseY} className="dash-cursor-line" />
-      <circle cx={last[0]} cy={last[1]} r="3.5" className="dash-point" />
+        {labelIndices.map((index) => (
+          <text
+            key={index}
+            x={coordinates[index][0]}
+            y={height - 9}
+            textAnchor={index === 0 ? 'start' : index === points.length - 1 ? 'end' : 'middle'}
+            className="dash-axis-text"
+          >
+            {index === points.length - 1 ? 'Today' : formatChartDate(points[index].date)}
+          </text>
+        ))}
 
-      <text x={padL} y={height - 8} textAnchor="start" className="dash-axis-text">
-        {dayLabel(range - 1)}
-      </text>
-      <text x={padL + midIndex * step} y={height - 8} textAnchor="middle" className="dash-axis-text">
-        {dayLabel(range - 1 - midIndex)}
-      </text>
-      <text x={width - padR} y={height - 8} textAnchor="end" className="dash-axis-text">
-        Today
-      </text>
-    </svg>
+        {points.map((point, index) => {
+          const [x, y] = coordinates[index];
+          const label = `${formatChartDate(point.date, true)}: ${formatNumber(point.count)} logged ${point.count === 1 ? 'request' : 'requests'}`;
+          return (
+            <g key={dayKey(point.date)}>
+              <circle
+                cx={x}
+                cy={y}
+                r="9"
+                className="dash-chart-hit"
+                tabIndex={0}
+                aria-label={label}
+                onPointerEnter={() => setActivePoint(index)}
+                onFocus={() => setActivePoint(index)}
+                onBlur={() => setActivePoint(null)}
+              >
+                <title>{label}</title>
+              </circle>
+              <circle cx={x} cy={y} r={activePoint === index ? 4.5 : 2.5} className="dash-point" />
+            </g>
+          );
+        })}
+      </svg>
+      {selected && selectedCoordinate && (
+        <div
+          className="dash-chart-tooltip"
+          style={{
+            left: `${(selectedCoordinate[0] / width) * 100}%`,
+            top: `${Math.max(17, (selectedCoordinate[1] / height) * 100)}%`,
+            transform:
+              activePoint === 0
+                ? 'translate(0, calc(-100% - 9px))'
+                : activePoint === points.length - 1
+                  ? 'translate(-100%, calc(-100% - 9px))'
+                  : undefined,
+          }}
+          role="status"
+        >
+          <span>{formatChartDate(selected.date, true)}</span>
+          <strong>{formatNumber(selected.count)} {selected.count === 1 ? 'request' : 'requests'}</strong>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -131,6 +203,8 @@ export function DashboardPage({
   const [userName, setUserName] = useState('');
   const [range, setRange] = useState<Range>(14);
   const [copied, setCopied] = useState(false);
+  const [requestHistory, setRequestHistory] = useState<RequestLogRecord[]>([]);
+  const [historyStatus, setHistoryStatus] = useState<'loading' | 'ready' | 'error'>('loading');
 
   useEffect(() => {
     let active = true;
@@ -140,6 +214,24 @@ export function DashboardPage({
       })
       .catch(() => {
         /* The page works without the profile name. */
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetchLogs({ limit: 500 })
+      .then((logs) => {
+        if (!active) return;
+        setRequestHistory(logs);
+        setHistoryStatus('ready');
+      })
+      .catch(() => {
+        if (!active) return;
+        setRequestHistory([]);
+        setHistoryStatus('error');
       });
     return () => {
       active = false;
@@ -158,13 +250,8 @@ export function DashboardPage({
     [projects],
   );
 
-  const series = useMemo(() => {
-    const perDay = totalRequests / 30;
-    const shape = seriesFor(`dash-${range}-${totalRequests}`, range, 22, 100);
-    return shape.map((value) => Math.round((value / 60) * perDay));
-  }, [range, totalRequests]);
-
-  const rangeTotal = useMemo(() => series.reduce((sum, value) => sum + value, 0), [series]);
+  const dailySeries = useMemo(() => dailyRequests(requestHistory, range), [requestHistory, range]);
+  const rangeTotal = useMemo(() => dailySeries.reduce((sum, point) => sum + point.count, 0), [dailySeries]);
 
   const topKeys = useMemo(
     () =>
@@ -213,7 +300,7 @@ export function DashboardPage({
     window.setTimeout(() => setCopied(false), 1800);
   };
 
-  const recent = requestLogs.slice(0, 8);
+  const recent = requestHistory.slice(0, 8);
 
   return (
     <div className="page dash-page">
@@ -235,26 +322,28 @@ export function DashboardPage({
         </div>
       </header>
 
-      <section className="panel dash-metrics" aria-label="Key metrics">
-        <div className="dash-metric">
-          <span className="dash-metric-label">API keys</span>
-          <span className="dash-metric-value">{formatNumber(keys.length)}</span>
-          <span className="dash-metric-hint">Across {formatNumber(importedProjects)} imported projects</span>
-        </div>
-        <div className="dash-metric">
+      <section className="panel dash-overview" aria-label="Key metrics">
+        <div className="dash-primary-metric">
           <span className="dash-metric-label">Requests · 30d</span>
-          <span className="dash-metric-value">{formatNumber(totalRequests)}</span>
+          <strong className="dash-primary-value">{formatNumber(totalRequests)}</strong>
           <span className="dash-metric-hint">All keys, all projects</span>
         </div>
-        <div className="dash-metric">
-          <span className="dash-metric-label">Spend</span>
-          <span className="dash-metric-value">{formatMoney(totalSpend)}</span>
-          <span className="dash-metric-hint">Current billing period</span>
-        </div>
-        <div className="dash-metric">
-          <span className="dash-metric-label">Projects</span>
-          <span className="dash-metric-value">{formatNumber(importedProjects)}</span>
-          <span className="dash-metric-hint">Of {formatNumber(projects.length)} total</span>
+        <div className="dash-secondary-metrics">
+          <div className="dash-secondary-metric">
+            <span className="dash-metric-label">API keys</span>
+            <strong className="dash-secondary-value">{formatNumber(keys.length)}</strong>
+            <span className="dash-metric-hint">Across {formatNumber(importedProjects)} imported projects</span>
+          </div>
+          <div className="dash-secondary-metric">
+            <span className="dash-metric-label">Spend</span>
+            <strong className="dash-secondary-value">{formatMoney(totalSpend)}</strong>
+            <span className="dash-metric-hint">Current billing period</span>
+          </div>
+          <div className="dash-secondary-metric">
+            <span className="dash-metric-label">Projects</span>
+            <strong className="dash-secondary-value">{formatNumber(importedProjects)}</strong>
+            <span className="dash-metric-hint">Of {formatNumber(projects.length)} total</span>
+          </div>
         </div>
       </section>
 
@@ -262,8 +351,8 @@ export function DashboardPage({
         <section className="panel dash-chart-panel">
           <div className="panel-head dash-chart-head">
             <div>
-              <h2>Requests</h2>
-              <p>Daily requests across all keys.</p>
+              <h2>Request activity</h2>
+              <p>Daily request counts from the request log.</p>
             </div>
             <div className="segmented" role="group" aria-label="Chart range">
               {RANGES.map((value) => (
@@ -281,9 +370,20 @@ export function DashboardPage({
           </div>
           <div className="dash-chart-total">
             <span className="dash-chart-value">{formatNumber(rangeTotal)}</span>
-            <span className="dash-chart-caption">requests in the last {range} days</span>
+            <span className="dash-chart-caption">matching request logs · {range} days</span>
           </div>
-          <RequestsChart values={series} range={range} />
+          {historyStatus === 'loading' ? (
+            <div className="dash-chart-state">Loading request history…</div>
+          ) : historyStatus === 'error' ? (
+            <div className="dash-chart-state">Request history is unavailable right now.</div>
+          ) : requestHistory.length === 0 ? (
+            <div className="dash-chart-state">No request history is available yet.</div>
+          ) : (
+            <>
+              <RequestsChart points={dailySeries} range={range} />
+              <p className="dash-chart-note">Chart includes up to 500 recent request records.</p>
+            </>
+          )}
         </section>
 
         <section className="panel dash-side">
@@ -346,20 +446,34 @@ export function DashboardPage({
                 </tr>
               </thead>
               <tbody>
-                {recent.map((row) => (
-                  <tr key={row.id}>
-                    <td className="dash-mono">{row.time}</td>
-                    <td>{row.model}</td>
-                    <td>{row.key}</td>
-                    <td>
-                      <span className={`dash-status${row.status >= 400 ? ' is-error' : ''}`}>
-                        {row.status}
-                      </span>
+                {recent.length === 0 ? (
+                  <tr>
+                    <td className="dash-empty-cell" colSpan={6}>
+                      {historyStatus === 'loading'
+                        ? 'Loading request records…'
+                        : historyStatus === 'error'
+                          ? 'Request records are unavailable right now.'
+                          : 'No request records are available yet.'}
                     </td>
-                    <td className="dash-num dash-mono">{row.latency} ms</td>
-                    <td className="dash-num dash-mono">{row.tokens}</td>
                   </tr>
-                ))}
+                ) : (
+                  recent.map((row) => (
+                    <tr key={row.id}>
+                      <td className="dash-mono">{formatLogTime(row.at)}</td>
+                      <td>{row.model || '—'}</td>
+                      <td>{row.keyName || '—'}</td>
+                      <td>
+                        <span className={`dash-status${row.status >= 400 ? ' is-error' : ''}`}>
+                          {row.status}
+                        </span>
+                      </td>
+                      <td className="dash-num dash-mono">{formatNumber(row.latencyMs)} ms</td>
+                      <td className="dash-num dash-mono">
+                        {formatNumber(row.promptTokens + row.completionTokens)}
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -419,7 +533,7 @@ export function DashboardPage({
       </section>
 
       <footer className="dash-foot">
-        <span className="dash-foot-note">DIL API · v1 · OpenAI-compatible</span>
+        <span className="dash-foot-note">DΞL API · v1 · OpenAI-compatible</span>
         <div className="dash-foot-links">
           <button type="button" className="dash-link" onClick={() => onNavigate('keys')}>
             API keys

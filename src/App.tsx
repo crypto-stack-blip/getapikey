@@ -5,7 +5,6 @@ import { AdminLoginPage } from './components/AdminLoginPage';
 import { ApiKeysPage } from './components/ApiKeysPage';
 import { DashboardPage } from './components/DashboardPage';
 import { LandingPage } from './components/LandingPage';
-import { LoginPage } from './components/LoginPage';
 import { Brand } from './components/Brand';
 import {
   BillingPage,
@@ -26,14 +25,12 @@ import {
 } from './components/Modals';
 import { Sidebar } from './components/Sidebar';
 import { initialKeys, initialProjects } from './data';
-import { createApiKey, deleteApiKey, fetchApiKeys, fetchMe, logout, renameApiKey } from './lib/proxyApi';
+import { createApiKey, deleteApiKey, fetchApiKeys, fetchMe, logout, renameApiKey, trackVisitor } from './lib/proxyApi';
 import type { ApiKey, ModalState, PageId, Project } from './types';
 import { copyText } from './utils';
 
-const SIGNUP_PATH = '/signup';
-
 function isSignupPath() {
-  return window.location.pathname.replace(/\/+$/, '') === SIGNUP_PATH;
+  return window.location.pathname.replace(/\/+$/, '') === '/signup';
 }
 
 const PAGE_TITLES: Record<PageId, string> = {
@@ -81,7 +78,6 @@ export default function App() {
     }
   });
   const [page, setPage] = useState<PageId>('dashboard');
-  const [authView, setAuthView] = useState<'landing' | 'login'>(() => (isSignupPath() ? 'login' : 'landing'));
   const [isAdmin, setIsAdmin] = useState(() => window.location.hash === ADMIN_HASH);
   const [isAdminRoute, setIsAdminRoute] = useState(() => window.location.hash === ADMIN_HASH);
   const [currentUser, setCurrentUser] = useState<any>(null);
@@ -99,15 +95,23 @@ export default function App() {
   const projectMap = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects]);
 
   useEffect(() => {
+    if (isSignupPath()) {
+      window.history.replaceState({}, '', `/${window.location.search}${window.location.hash}`);
+    }
+  }, []);
+
+  useEffect(() => {
     document.documentElement.dataset.theme = theme;
+    document.documentElement.dataset.authenticated = currentUser ? 'true' : 'false';
     try {
       window.localStorage.setItem('claude.theme', theme);
     } catch {
       /* Ignore storage errors. */
     }
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', theme === 'dark' ? '#111214' : '#ffffff');
-  }, [theme]);
+    const isPublicReference = !currentUser;
+    if (meta) meta.setAttribute('content', theme === 'dark' ? (isPublicReference ? '#080a17' : '#111214') : '#ffffff');
+  }, [theme, currentUser]);
 
   useEffect(() => {
     store('claude.keys', keys);
@@ -131,6 +135,11 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    void trackVisitor().catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (!currentUser) return;
     let active = true;
     fetchApiKeys()
       .then((list) => {
@@ -149,11 +158,18 @@ export default function App() {
   }, [projects]);
 
   useEffect(() => {
-    if (!currentUser) {
-      document.title = 'DIL · Claude API gateway';
+    const isPublicReference = !currentUser;
+    const favicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    favicon?.setAttribute('href', '/logo256.png?rev=2');
+    if (isPublicReference) {
+      document.title = 'DΞL · Claude API Gateway';
       return;
     }
-    document.title = isAdmin ? 'API Limits · DIL' : `${PAGE_TITLES[page]} · DIL`;
+    if (!currentUser) {
+      document.title = 'DΞL · Claude API Gateway';
+      return;
+    }
+    document.title = isAdmin ? 'API Limits · DΞL' : `${PAGE_TITLES[page]} · DΞL`;
   }, [page, isAdmin, currentUser]);
 
   useEffect(() => {
@@ -165,20 +181,6 @@ export default function App() {
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
-
-  useEffect(() => {
-    const onPopState = () => {
-      setAuthView(isSignupPath() ? 'login' : 'landing');
-    };
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, []);
-
-  useEffect(() => {
-    if (currentUser && isSignupPath()) {
-      window.history.replaceState({}, '', '/');
-    }
-  }, [currentUser]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -322,20 +324,7 @@ export default function App() {
   const selectedKey = modal && 'keyId' in modal ? keys.find((key) => key.id === modal.keyId) : undefined;
 
   const handleLogin = useCallback((user: any) => {
-    if (isSignupPath()) window.history.replaceState({}, '', '/');
     setCurrentUser(user);
-  }, []);
-
-  const openLogin = useCallback(() => {
-    window.history.pushState({}, '', SIGNUP_PATH);
-    setAuthView('login');
-    window.scrollTo({ top: 0, behavior: 'auto' });
-  }, []);
-
-  const backToHome = useCallback(() => {
-    window.history.pushState({}, '', '/');
-    setAuthView('landing');
-    window.scrollTo({ top: 0, behavior: 'auto' });
   }, []);
 
   const handleLogout = useCallback(async () => {
@@ -344,9 +333,7 @@ export default function App() {
     } catch {
       /* Ignore. */
     }
-    if (isSignupPath()) window.history.replaceState({}, '', '/');
     setCurrentUser(null);
-    setAuthView('landing');
     window.location.hash = '';
     setIsAdmin(false);
   }, []);
@@ -356,7 +343,7 @@ export default function App() {
     setIsAdmin(false);
   }, []);
 
-  if (!authChecked) {
+  if (!authChecked && isAdminRoute) {
     return <div className="loading-shell">Loading…</div>;
   }
 
@@ -373,10 +360,7 @@ export default function App() {
         />
       );
     }
-    if (authView === 'login') {
-      return <LoginPage onBack={backToHome} />;
-    }
-    return <LandingPage onLogin={openLogin} />;
+    return <LandingPage />;
   }
 
   if (isAdminRoute && currentUser?.role !== 'admin') {

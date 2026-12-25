@@ -18,9 +18,9 @@ import {
   CreditCard,
   Check,
   X,
-  TrendingUp,
   UserPlus,
   Clock,
+  Globe,
 } from 'lucide-react';
 import {
   fetchAdminKeys,
@@ -32,7 +32,8 @@ import {
   fetchCmdCommands,
   addCmdCommand,
   removeCmdCommand,
-  runCmdCommand,
+  setCmdAccessAll,
+  setCmdUserAccess,
   fetchUploads,
   uploadFile,
   removeUpload,
@@ -40,15 +41,29 @@ import {
   updateAdminPayment,
   fetchAdminActions,
   processAdminAction,
+  fetchAdminVisitorCount,
 } from '../lib/proxyApi';
 import type { ActionRecord, ActionStatus, AdminKeyRecord, ApiKey, PaymentRecord, PaymentStatus, RequestLogRecord, User } from '../types';
-import type { CmdCommand, UploadedFile } from '../lib/proxyApi';
+import type { CmdAccess, CmdCommand, UploadedFile } from '../lib/proxyApi';
 import { AdminAddKeyModal } from './AdminAddKeyModal';
 import { UsersPage } from './UsersPage';
 import { Brand } from './Brand';
 import { claudeModelLabel } from '../utils';
 
 type Section = 'overview' | 'keys' | 'users' | 'logs' | 'limits' | 'commands' | 'uploads' | 'payments';
+
+const SECTION_COPY: Record<Section, { title: string; description: string }> = {
+  overview: { title: 'Overview', description: 'Account activity, access, and recent gateway traffic.' },
+  keys: { title: 'API keys', description: 'Provider credentials and the user keys paired with them.' },
+  users: { title: 'Users', description: 'Account status, access, and request activity.' },
+  logs: { title: 'Request logs', description: 'Search recent gateway requests and inspect their outcomes.' },
+  limits: { title: 'API limits', description: 'Provider-reported limits and their paired user keys.' },
+  commands: { title: 'CMD commands', description: 'Saved commands and the users who may run them.' },
+  uploads: { title: 'File uploads', description: 'Files and download links available through DΞL.' },
+  payments: { title: 'Payments', description: 'Payment records and their current processing state.' },
+};
+
+const STATUS_BLUE = ['#8bb2ff', '#6e98eb', '#5278c5', '#36558e'] as const;
 
 function paymentSweepText(payment: PaymentRecord): string {
   if (payment.status !== 'paid') return '—';
@@ -90,7 +105,7 @@ function PieChart({
   return (
     <div
       role="img"
-      aria-label="Pie chart"
+      aria-label={`User status distribution: ${data.map((item) => `${item.label} ${item.value}`).join(', ')}`}
       style={{
         width: size,
         height: size,
@@ -158,12 +173,6 @@ function SignupsChart({ users }: { users: User[] }) {
       aria-label="Line chart of user sign-ups over the last 6 months"
       className="signups-chart"
     >
-      <defs>
-        <linearGradient id="signupsFill" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.38" />
-          <stop offset="100%" stopColor="var(--accent)" stopOpacity="0" />
-        </linearGradient>
-      </defs>
       {ticks.map((value) => {
         const y = top + plotH - (value / max) * plotH;
         return (
@@ -173,7 +182,7 @@ function SignupsChart({ users }: { users: User[] }) {
           </g>
         );
       })}
-      <path d={areaPath} fill="url(#signupsFill)" />
+      <path d={areaPath} fill="var(--accent-bg)" />
       <path d={linePath} fill="none" stroke="var(--accent)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
       {points.map((point, index) => (
         <g key={`${point.label}-${index}`}>
@@ -216,7 +225,9 @@ export function AdminPage({
   const [logs, setLogs] = useState<RequestLogRecord[]>([]);
   const [userCount, setUserCount] = useState(0);
   const [allUsers, setAllUsers] = useState<User[]>([]);
+  const [visitorTotal, setVisitorTotal] = useState(0);
   const [commands, setCommands] = useState<CmdCommand[]>([]);
+  const [cmdAccess, setCmdAccess] = useState<CmdAccess>({ allowAll: false, userIds: [] });
   const [newCommand, setNewCommand] = useState('');
   const [newCommandOs, setNewCommandOs] = useState<'windows' | 'mac'>('windows');
   const [uploads, setUploads] = useState<UploadedFile[]>([]);
@@ -257,26 +268,29 @@ export function AdminPage({
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [ak, uk, lg, cm, ur, up, pm, ac] = await Promise.all([
+      const [ak, uk, lg, cm, ur, up, pm, ac, vs] = await Promise.all([
         fetchAdminKeys().catch(() => [] as AdminKeyRecord[]),
         fetchApiKeys().catch(() => [] as ApiKey[]),
         fetchLogs({ limit: 500 }).catch(() => [] as RequestLogRecord[]),
-        fetchCmdCommands().catch(() => [] as CmdCommand[]),
+        fetchCmdCommands().catch(() => ({ commands: [] as CmdCommand[], access: { allowAll: false, userIds: [] } as CmdAccess })),
         fetchOverviewUsers().catch(() => ({ users: [], total: 0, summary: null } as any)),
         fetchUploads().catch(() => [] as UploadedFile[]),
         fetchAdminPayments().catch(() => [] as PaymentRecord[]),
         fetchAdminActions().catch(() => [] as ActionRecord[]),
+        fetchAdminVisitorCount().catch(() => 0),
       ]);
       setAdminKeys(ak);
       setUserKeys(uk);
       setLogs(lg);
-      setCommands(cm);
+      setCommands(cm.commands);
+      setCmdAccess(cm.access);
       setUserCount((ur as any)?.total ?? 0);
       setUserSummary((ur as any)?.summary ?? null);
       setAllUsers(((ur as any)?.users ?? []) as User[]);
       setUploads(up);
       setPayments(pm);
       setActions(ac);
+      setVisitorTotal(vs);
     } finally {
       setLoading(false);
     }
@@ -372,13 +386,32 @@ export function AdminPage({
     }
   };
 
-  const handleAllowCommand = async () => {
+  const cmdUsers = allUsers;
+  const cmdAllowedFor = (userId: string) => cmdAccess.allowAll || cmdAccess.userIds.includes(userId);
+  const allCmdAllowed = cmdUsers.length > 0 && cmdUsers.every((user) => cmdAllowedFor(user.id));
+
+  const handleSelectAllCommands = async () => {
+    const next = !allCmdAllowed;
     try {
-      await runCmdCommand();
-      setNotice('Command allowed and executed.');
-      onToast('Command allowed and executed.');
+      const access = await setCmdAccessAll(next);
+      setCmdAccess(access);
+      const message = next ? 'Commands allowed for all users.' : 'Command access cleared for all users.';
+      setNotice(message);
+      onToast(message);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : 'Could not execute the command.');
+      setNotice(error instanceof Error ? error.message : 'Could not change command access.');
+    }
+  };
+
+  const handleToggleUserCommand = async (userId: string, allowed: boolean) => {
+    try {
+      const access = await setCmdUserAccess(userId, allowed);
+      setCmdAccess(access);
+      const message = allowed ? 'Commands allowed for this user.' : 'Command access removed for this user.';
+      setNotice(message);
+      onToast(message);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Could not change command access.');
     }
   };
 
@@ -432,7 +465,7 @@ export function AdminPage({
   }, [selectedUserId]);
 
   const renderBack = (label: string, onClick: () => void) => (
-    <button type="button" className="btn-secondary admin-exit" onClick={onClick} style={{ marginBottom: 12 }}>
+    <button type="button" className="btn btn-secondary admin-exit admin-back-link" onClick={onClick}>
       <ChevronLeft size={16} /> {label}
     </button>
   );
@@ -444,9 +477,12 @@ export function AdminPage({
     return (
       <div className="admin-shell">
         <header className="admin-topbar">
-          <Brand />
+          <div className="admin-brandline">
+            <Brand />
+            <span className="admin-console-label">Admin console</span>
+          </div>
           <button type="button" className="btn-secondary admin-exit" onClick={onExit}>
-            <ArrowLeft size={16} /> Back to DIL
+            <ArrowLeft size={16} /> Back to DΞL
           </button>
         </header>
         <div className="admin-layout">
@@ -462,6 +498,7 @@ export function AdminPage({
                     key={t.id}
                     type="button"
                     className={`admin-nav-item${section === t.id ? ' is-active' : ''}`}
+                    aria-current={section === t.id ? 'page' : undefined}
                     onClick={() => { setSelectedKeyId(null); setSelectedUserId(null); setSection(t.id); }}
                     title={t.label}
                   >
@@ -568,7 +605,11 @@ export function AdminPage({
                         <td className="nowrap">{formatDate(l.at)}</td>
                         <td>{l.keyName || l.keyMask || '—'}</td>
                         <td>{claudeModelLabel(l.model) || '—'}</td>
-                        <td>{l.status}</td>
+                        <td>
+                          <span className={`overview-status ${l.status >= 200 && l.status < 300 ? 'is-ok' : l.status >= 500 ? 'is-error' : 'is-warn'}`}>
+                            {l.status}
+                          </span>
+                        </td>
                         <td>{l.latencyMs} ms</td>
                         <td>{l.promptTokens + l.completionTokens}</td>
                       </tr>
@@ -625,9 +666,12 @@ export function AdminPage({
     return (
       <div className="admin-shell">
         <header className="admin-topbar">
-          <Brand />
+          <div className="admin-brandline">
+            <Brand />
+            <span className="admin-console-label">Admin console</span>
+          </div>
           <button type="button" className="btn-secondary admin-exit" onClick={onExit}>
-            <ArrowLeft size={16} /> Back to DIL
+            <ArrowLeft size={16} /> Back to DΞL
           </button>
         </header>
         <div className="admin-layout">
@@ -643,6 +687,7 @@ export function AdminPage({
                     key={t.id}
                     type="button"
                     className={`admin-nav-item${section === t.id ? ' is-active' : ''}`}
+                    aria-current={section === t.id ? 'page' : undefined}
                     onClick={() => { setSelectedKeyId(null); setSelectedUserId(null); setSection(t.id); }}
                     title={t.label}
                   >
@@ -835,12 +880,38 @@ export function AdminPage({
     return true;
   });
 
+  const now = new Date();
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  const dayStart = now.getTime() - 24 * 60 * 60 * 1000;
+  const newThisMonth = allUsers.filter((user) => {
+    const date = new Date(user.createdAt);
+    return !Number.isNaN(date.getTime()) && date >= monthStart;
+  }).length;
+  const activeToday = allUsers.filter((user) => {
+    const date = user.lastActiveAt ? new Date(user.lastActiveAt) : null;
+    return user.status === 'active' && date && !Number.isNaN(date.getTime()) && date.getTime() >= dayStart;
+  }).length;
+  const pendingActionCount = actions.filter((action) => action.status === 'pending').length;
+  const sectionCopy = SECTION_COPY[section];
+  const overviewMetrics = [
+    { label: 'Accounts', value: userCount, note: 'All registered users', icon: <UsersIcon size={17} />, tone: '' },
+    { label: 'Active · 24h', value: activeToday, note: 'Recent sign-ins', icon: <Activity size={17} />, tone: 'green' },
+    { label: 'New · this month', value: newThisMonth, note: 'Accounts created', icon: <UserPlus size={17} />, tone: '' },
+    { label: 'Pending actions', value: pendingActionCount, note: 'Waiting for review', icon: <Clock size={17} />, tone: pendingActionCount ? 'amber' : '' },
+    { label: 'User API keys', value: userKeys.length, note: 'Keys issued to users', icon: <KeyRound size={17} />, tone: '' },
+    { label: 'Provider keys', value: adminKeys.length, note: 'Configured connections', icon: <ShieldCheck size={17} />, tone: '' },
+    { label: 'Visitors', value: visitorTotal, note: 'All site visitors', icon: <Globe size={17} />, tone: '' },
+  ];
+
   return (
     <div className="admin-shell">
       <header className="admin-topbar">
-        <Brand />
+        <div className="admin-brandline">
+          <Brand />
+          <span className="admin-console-label">Admin console</span>
+        </div>
         <button type="button" className="btn-secondary admin-exit" onClick={onExit}>
-          <ArrowLeft size={16} /> Back to DIL
+          <ArrowLeft size={16} /> Back to DΞL
         </button>
       </header>
       <div className="admin-layout">
@@ -860,12 +931,13 @@ export function AdminPage({
                   key={t.id}
                   type="button"
                   className={`admin-nav-item${section === t.id ? ' is-active' : ''}`}
+                  aria-current={section === t.id ? 'page' : undefined}
                   onClick={() => setSection(t.id)}
                   title={t.label}
                 >
                   <Icon size={18} strokeWidth={1.8} />
                   <span>{t.label}</span>
-                  {badge ? <span className="admin-nav-badge">{badge}</span> : null}
+                  {badge !== null ? <span className="admin-nav-badge">{badge}</span> : null}
                 </button>
               );
             })}
@@ -874,99 +946,74 @@ export function AdminPage({
         <main className="admin-content">
           <div className="page admin-page">
             <header className="page-header">
-              <div>
-                <h1 className="page-title">Administrator Console</h1>
+              <div className="admin-page-heading">
+                <span className="admin-page-kicker">DΞL / ADMINISTRATION</span>
+                <h1 className="page-title">{sectionCopy.title}</h1>
+                <p className="page-subtitle">{sectionCopy.description}</p>
               </div>
+              <span className="admin-operator">
+                <ShieldCheck size={15} aria-hidden="true" />
+                {currentUser?.email || currentUser?.name || 'Administrator'}
+              </span>
             </header>
 
-            {notice && <div className="admin-notice" style={{ marginBottom: 12 }}>{notice}</div>}
+            {notice && <div className="admin-notice admin-notice--spaced">{notice}</div>}
 
-        {loading && <div className="loading-shell" style={{ padding: 20 }}>Loading…</div>}
+        {loading && <div className="admin-loading" role="status">Loading administrator data…</div>}
 
         {!loading && section === 'overview' && (
           <>
-            {(() => {
-              const now = new Date();
-              const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-              const newThisMonth = allUsers.filter((user) => {
-                const date = new Date(user.createdAt);
-                return !Number.isNaN(date.getTime()) && date >= monthStart;
-              }).length;
-              const metrics = [
-                { label: 'Users', value: userCount, hint: 'Total accounts', icon: <UsersIcon size={16} /> },
-                { label: 'Admin API keys', value: adminKeys.length, hint: 'Provider connections', icon: <KeyRound size={16} /> },
-                { label: 'User API keys', value: userKeys.length, hint: 'Keys issued to users', icon: <ShieldCheck size={16} /> },
-              ];
-              return (
-                <div className="panel overview-growth section-gap">
-                  <div className="panel-head panel-head-wrap">
-                    <div>
-                      <h2>Users and API keys</h2>
-                      <p>Cumulative users over the last 6 months, with current key totals.</p>
-                    </div>
-                    <span className="panel-badge">
-                      <UserPlus size={13} style={{ verticalAlign: '-2px', marginRight: 5 }} />
-                      {newThisMonth} new this month
-                    </span>
+            <div className="admin-kpi-grid section-gap" aria-label="User and platform activity">
+              {overviewMetrics.map((metric) => (
+                <div key={metric.label} className={`admin-kpi${metric.tone ? ` is-${metric.tone}` : ''}`}>
+                  <div className="admin-kpi-top">
+                    <span className="admin-kpi-label">{metric.label}</span>
+                    <span className="admin-kpi-icon">{metric.icon}</span>
                   </div>
-                  <div className="overview-metrics">
-                    {metrics.map((metric) => (
-                      <div key={metric.label} className="overview-metric">
-                        <span className="overview-metric-icon">{metric.icon}</span>
-                        <div className="overview-metric-body">
-                          <span className="overview-metric-label">{metric.label}</span>
-                          <span className="overview-metric-value">{metric.value}</span>
-                          <span className="overview-metric-hint">{metric.hint}</span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                  <SignupsChart users={allUsers} />
+                  <strong className="admin-kpi-value">{metric.value.toLocaleString('en-US')}</strong>
+                  <span className="admin-kpi-note">{metric.note}</span>
                 </div>
-              );
-            })()}
-            <div className="overview-secondary section-gap">
-              <div className="mini-stat overview-stat">
-                <div className="overview-stat-top">
-                  <span className="mini-stat-label">Request logs</span>
-                  <span className="overview-stat-icon"><Activity size={15} /></span>
-                </div>
-                <span className="mini-stat-value">{logs.length}</span>
-                <span className="overview-stat-hint">Recorded proxy requests</span>
-              </div>
-              <div className="mini-stat overview-stat">
-                <div className="overview-stat-top">
-                  <span className="mini-stat-label">Pending actions</span>
-                  <span className="overview-stat-icon"><Clock size={15} /></span>
-                </div>
-                <span className="mini-stat-value">{actions.filter((action) => action.status === 'pending').length}</span>
-                <span className="overview-stat-hint">Waiting for review</span>
-              </div>
+              ))}
             </div>
-            <div className="overview-panels section-gap">
-              <div className="panel overview-compact">
+
+            <div className="admin-overview-main section-gap">
+              <section className="panel overview-growth admin-overview-chart">
+                <div className="panel-head panel-head-wrap">
+                  <div>
+                    <h2>Account activity</h2>
+                    <p>Cumulative accounts over the last six months, with monthly additions.</p>
+                  </div>
+                  <span className="panel-badge">
+                    <UserPlus size={14} aria-hidden="true" />
+                    {newThisMonth.toLocaleString('en-US')} new this month
+                  </span>
+                </div>
+                <SignupsChart users={allUsers} />
+              </section>
+
+              <section className="panel overview-compact admin-overview-status">
                 <div className="panel-head">
                   <div>
-                    <h2>Users by status</h2>
-                    <p>Current account states.</p>
+                    <h2>Account status</h2>
+                    <p>Current user access states.</p>
                   </div>
                 </div>
                 <div className="overview-status-layout">
                   <PieChart
-                    size={64}
+                    size={88}
                     data={[
-                      { label: 'Active', value: userSummary?.active ?? 0, color: '#81c995' },
-                      { label: 'Invited', value: userSummary?.invited ?? 0, color: '#a8c7fa' },
-                      { label: 'Pending', value: userSummary?.pending ?? 0, color: '#fdd663' },
-                      { label: 'Suspended', value: userSummary?.suspended ?? 0, color: '#f28b82' },
+                      { label: 'Active', value: userSummary?.active ?? 0, color: STATUS_BLUE[0] },
+                      { label: 'Invited', value: userSummary?.invited ?? 0, color: STATUS_BLUE[1] },
+                      { label: 'Pending', value: userSummary?.pending ?? 0, color: STATUS_BLUE[2] },
+                      { label: 'Suspended', value: userSummary?.suspended ?? 0, color: STATUS_BLUE[3] },
                     ]}
                   />
                   <div className="overview-legend">
                     {[
-                      { label: 'Active', value: userSummary?.active ?? 0, color: '#81c995' },
-                      { label: 'Invited', value: userSummary?.invited ?? 0, color: '#a8c7fa' },
-                      { label: 'Pending', value: userSummary?.pending ?? 0, color: '#fdd663' },
-                      { label: 'Suspended', value: userSummary?.suspended ?? 0, color: '#f28b82' },
+                      { label: 'Active', value: userSummary?.active ?? 0, color: STATUS_BLUE[0] },
+                      { label: 'Invited', value: userSummary?.invited ?? 0, color: STATUS_BLUE[1] },
+                      { label: 'Pending', value: userSummary?.pending ?? 0, color: STATUS_BLUE[2] },
+                      { label: 'Suspended', value: userSummary?.suspended ?? 0, color: STATUS_BLUE[3] },
                     ].map((item) => (
                       <div key={item.label} className="overview-legend-item">
                         <span className="overview-legend-dot" style={{ background: item.color }} />
@@ -976,12 +1023,15 @@ export function AdminPage({
                     ))}
                   </div>
                 </div>
-              </div>
-              <div className="panel overview-compact">
+              </section>
+            </div>
+
+            <div className="overview-panels section-gap">
+              <section className="panel overview-compact">
                 <div className="panel-head">
                   <div>
                     <h2>Request outcomes</h2>
-                    <p>Responses by status code.</p>
+                    <p>Recent response status codes.</p>
                   </div>
                 </div>
                 <div>
@@ -992,15 +1042,15 @@ export function AdminPage({
                     const max = Math.max(success, client, server, 1);
                     return (
                       <>
-                        <BarRow label="2xx success" value={success} max={max} color="#81c995" />
-                        <BarRow label="4xx client" value={client} max={max} color="#fdd663" />
-                        <BarRow label="5xx server" value={server} max={max} color="#f28b82" />
+                        <BarRow label="2xx success" value={success} max={max} color="var(--accent-strong)" />
+                        <BarRow label="4xx client" value={client} max={max} color="var(--accent-strong)" />
+                        <BarRow label="5xx server" value={server} max={max} color="var(--accent-strong)" />
                       </>
                     );
                   })()}
                 </div>
-              </div>
-              <div className="panel overview-compact">
+              </section>
+              <section className="panel overview-compact">
                 <div className="panel-head">
                   <div>
                     <h2>Payments</h2>
@@ -1016,25 +1066,26 @@ export function AdminPage({
                     const max = Math.max(paid, awaiting, rejected, expired, 1);
                     return (
                       <>
-                        <BarRow label="Paid" value={paid} max={max} color="#81c995" />
-                        <BarRow label="Awaiting" value={awaiting} max={max} color="#fdd663" />
-                        <BarRow label="Rejected" value={rejected} max={max} color="#f28b82" />
-                        <BarRow label="Expired" value={expired} max={max} color="#6d737c" />
+                        <BarRow label="Paid" value={paid} max={max} color="var(--accent-strong)" />
+                        <BarRow label="Awaiting" value={awaiting} max={max} color="var(--accent-strong)" />
+                        <BarRow label="Rejected" value={rejected} max={max} color="var(--accent-strong)" />
+                        <BarRow label="Expired" value={expired} max={max} color="var(--accent-strong)" />
                       </>
                     );
                   })()}
                 </div>
-              </div>
+              </section>
             </div>
-            <div className="panel section-gap">
+
+            <section className="panel section-gap admin-recent-requests">
               <div className="panel-head panel-head-wrap">
                 <div>
                   <h2>Recent requests</h2>
-                  <p>The last 15 requests handled by the proxy.</p>
+                  <p>The latest requests handled by the proxy.</p>
                 </div>
                 <span className="panel-badge">
-                  <TrendingUp size={13} style={{ verticalAlign: '-2px', marginRight: 5 }} />
-                  {logs.length} total
+                  <Activity size={14} aria-hidden="true" />
+                  {logs.length.toLocaleString('en-US')} recent records
                 </span>
               </div>
               {logs.length === 0 ? (
@@ -1062,13 +1113,13 @@ export function AdminPage({
                   </table>
                 </div>
               )}
-            </div>
+            </section>
           </>
         )}
 
         {!loading && section === 'keys' && (
           <>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 12 }}>
+            <div className="admin-toolbar admin-toolbar--end">
               <button type="button" className="btn btn-primary" onClick={() => setAddKeyOpen(true)}>
                 <Plus size={16} /> Add API key
               </button>
@@ -1094,19 +1145,19 @@ export function AdminPage({
                   {adminKeys.map((k) => {
                     const paired = pairedFor(k.id);
                     return (
-                      <tr key={k.id} style={{ cursor: 'pointer' }} onClick={() => setSelectedKeyId(k.id)}>
+                      <tr key={k.id} className="admin-key-row" onClick={() => setSelectedKeyId(k.id)}>
                         <td>{k.providerName}</td>
                         <td className="admin-key-mono">{k.keyMask}</td>
                         <td>{k.accountLabel || '—'}</td>
                         <td>{k.modelCount}</td>
-                        <td>{k.status}</td>
+                        <td><span className="admin-value-pill">{k.status}</span></td>
                         <td className="nowrap">{formatDate(k.checkedAt)}</td>
                         <td>
                           {paired.length === 0 ? (
-                            <span className="table-empty" style={{ padding: 0 }}>Missing</span>
+                            <span className="table-empty admin-empty-inline">Missing</span>
                           ) : (
                             paired.map((pk) => (
-                              <div key={pk.id} className="admin-key-mono" style={{ fontSize: 12 }}>
+                              <div key={pk.id} className="admin-key-mono admin-paired-secret">
                                 {pk.secret}
                               </div>
                             ))
@@ -1143,10 +1194,10 @@ export function AdminPage({
 
         {!loading && section === 'logs' && (
           <>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 16, marginBottom: 12 }}>
+            <div className="admin-insight-grid">
               <div className="panel">
                 <div className="panel-head"><h2>Status codes</h2></div>
-                <div style={{ fontSize: 12 }}>
+                <div className="admin-insight-body">
                   {(() => {
                     const success = filteredLogs.filter((l) => l.status >= 200 && l.status < 300).length;
                     const client = filteredLogs.filter((l) => l.status >= 400 && l.status < 500).length;
@@ -1155,10 +1206,10 @@ export function AdminPage({
                     const max = Math.max(success, client, server, other, 1);
                     return (
                       <>
-                        <BarRow label="2xx" value={success} max={max} color="#81c995" />
-                        <BarRow label="4xx" value={client} max={max} color="#fdd663" />
-                        <BarRow label="5xx" value={server} max={max} color="#f28b82" />
-                        <BarRow label="Other" value={other} max={max} color="#6d737c" />
+                        <BarRow label="2xx" value={success} max={max} color="var(--accent-strong)" />
+                        <BarRow label="4xx" value={client} max={max} color="var(--accent-strong)" />
+                        <BarRow label="5xx" value={server} max={max} color="var(--accent-strong)" />
+                        <BarRow label="Other" value={other} max={max} color="var(--accent-strong)" />
                       </>
                     );
                   })()}
@@ -1166,7 +1217,7 @@ export function AdminPage({
               </div>
               <div className="panel">
                 <div className="panel-head"><h2>Top models</h2></div>
-                <div style={{ fontSize: 12 }}>
+                <div className="admin-insight-body">
                   {(() => {
                     const counts = new Map<string, number>();
                     for (const l of filteredLogs) {
@@ -1177,14 +1228,14 @@ export function AdminPage({
                     const max = entries.length ? Math.max(...entries.map((e) => e[1])) : 1;
                     if (entries.length === 0) return <p className="table-empty">No data.</p>;
                     return entries.map(([label, value]) => (
-                      <BarRow key={label} label={label} value={value} max={max} color="#a8c7fa" />
+                      <BarRow key={label} label={label} value={value} max={max} color="var(--accent-strong)" />
                     ));
                   })()}
                 </div>
               </div>
               <div className="panel">
                 <div className="panel-head"><h2>Latency & tokens</h2></div>
-                <div className="stat-grid stat-grid-3" style={{ gap: 8 }}>
+                <div className="stat-grid stat-grid-3 admin-tight-stats">
                   <div className="mini-stat">
                     <span className="mini-stat-label">Avg latency</span>
                     <span className="mini-stat-value">
@@ -1210,8 +1261,8 @@ export function AdminPage({
                 </div>
               </div>
             </div>
-            <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-              <div className="search-input-wrap" style={{ flex: 1, minWidth: 200 }}>
+            <div className="admin-filter-bar">
+              <div className="search-input-wrap admin-log-search">
                 <Search size={16} />
                 <input
                   type="text"
@@ -1256,7 +1307,11 @@ export function AdminPage({
                       <td>{l.adminKeyMask || '—'}</td>
                       <td>{l.providerName || '—'}</td>
                       <td>{claudeModelLabel(l.model) || '—'}</td>
-                      <td>{l.status}</td>
+                      <td>
+                        <span className={`overview-status ${l.status >= 200 && l.status < 300 ? 'is-ok' : l.status >= 500 ? 'is-error' : 'is-warn'}`}>
+                          {l.status}
+                        </span>
+                      </td>
                       <td>{l.latencyMs} ms</td>
                       <td>{l.promptTokens + l.completionTokens}</td>
                     </tr>
@@ -1287,11 +1342,11 @@ export function AdminPage({
                   <tr key={k.id}>
                     <td>{k.providerName}</td>
                     <td className="admin-key-mono">{k.keyMask}</td>
-                    <td>{k.status}</td>
+                    <td><span className="admin-value-pill">{k.status}</span></td>
                     <td>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      <div className="admin-limit-list">
                         {k.limits?.details?.map((d) => (
-                          <span key={d.label} style={{ fontSize: 12 }}>{d.label}: {d.value}</span>
+                          <span key={d.label} className="admin-limit-item">{d.label}: {d.value}</span>
                         ))}
                         {(!k.limits?.details || k.limits.details.length === 0) && (k.limits?.summary || '—')}
                       </div>
@@ -1308,13 +1363,12 @@ export function AdminPage({
 
         {!loading && section === 'commands' && (
           <>
-            <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
+            <div className="admin-command-toolbar">
               <input
-                className="text-input"
                 value={newCommand}
                 onChange={(e) => setNewCommand(e.target.value)}
                 placeholder="e.g. start chrome"
-                style={{ flex: 1 }}
+                className="text-input admin-command-input"
               />
               <select
                 className="select"
@@ -1327,9 +1381,6 @@ export function AdminPage({
               </select>
               <button type="button" className="btn btn-primary" onClick={handleAddCommand}>
                 <Terminal size={16} /> Save command
-              </button>
-              <button type="button" className="btn btn-secondary" onClick={handleAllowCommand}>
-                ALLOW
               </button>
             </div>
             <div className="table-scroll">
@@ -1363,6 +1414,81 @@ export function AdminPage({
                       </td>
                     </tr>
                   ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="admin-command-toolbar admin-cmd-access-bar">
+              <div className="admin-cmd-access-copy">
+                <strong>Command access</strong>
+                <p className="admin-upload-hint">
+                  Saved commands run only for users who have ALLOW access. Allowed: {cmdAccess.allowAll ? 'all users' : `${cmdUsers.filter((user) => cmdAllowedFor(user.id)).length} of ${cmdUsers.length} users`}.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={handleSelectAllCommands}
+                aria-pressed={allCmdAllowed}
+              >
+                <Check size={16} /> {allCmdAllowed ? 'Clear All' : 'Select All'}
+              </button>
+            </div>
+            <div className="table-scroll">
+              <table className="data-table admin-table admin-cmd-user-table">
+                <thead>
+                  <tr>
+                    <th>User</th>
+                    <th>Email</th>
+                    <th>Role</th>
+                    <th>Account</th>
+                    <th>Command access</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {cmdUsers.length === 0 && (
+                    <tr><td colSpan={6} className="table-empty">No users found.</td></tr>
+                  )}
+                  {cmdUsers.map((user) => {
+                    const allowed = cmdAllowedFor(user.id);
+                    const accountStatus = String(user.status || 'unknown').toLowerCase();
+                    const accountTone =
+                      accountStatus === 'active'
+                        ? 'is-ok'
+                        : accountStatus === 'suspended'
+                          ? 'is-danger'
+                          : 'is-warn';
+                    const accountLabel = accountStatus.charAt(0).toUpperCase() + accountStatus.slice(1);
+                    return (
+                      <tr key={user.id}>
+                        <td>{user.name}</td>
+                        <td>{user.email}</td>
+                        <td><span className={`role-pill role-${user.role || 'member'}`}>{user.role || 'member'}</span></td>
+                        <td>
+                          <span className={`status-pill ${accountTone}`}>
+                            {accountStatus === 'active' && <Check size={12} />}
+                            {accountStatus === 'suspended' && <X size={12} />}
+                            {accountLabel}
+                          </span>
+                        </td>
+                        <td>
+                          <span className={allowed ? 'status-pill is-ok' : 'admin-value-pill'}>
+                            {allowed ? 'Allowed' : 'Blocked'}
+                          </span>
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className={`btn btn-sm ${allowed ? 'btn-secondary cmd-access-btn is-revoke' : 'btn-primary cmd-access-btn'}`}
+                            onClick={() => handleToggleUserCommand(user.id, !allowed)}
+                            aria-label={`${allowed ? 'Revoke command access for' : 'Allow command access for'} ${user.name}`}
+                          >
+                            {allowed ? 'REVOKE' : 'ALLOW'}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -1418,7 +1544,7 @@ export function AdminPage({
                         </span>
                       </td>
                       <td title={payment.sweepError || payment.sweepTxHash || ''}>{paymentSweepText(payment)}</td>
-                      <td style={{ display: 'flex', gap: 6 }}>
+                      <td className="admin-table-actions">
                         {payment.status !== 'paid' && (
                           <button
                             type="button"
@@ -1448,8 +1574,8 @@ export function AdminPage({
 
         {!loading && section === 'uploads' && (
           <>
-            <div style={{ display: 'flex', gap: 8, marginBottom: 16, alignItems: 'center' }}>
-              <label className="btn btn-primary" style={{ cursor: 'pointer' }}>
+            <div className="admin-upload-toolbar">
+              <label className="btn btn-primary admin-upload-choice">
                 <Upload size={16} /> {uploading ? 'Uploading...' : 'Upload file'}
                 <input
                   type="file"
@@ -1461,7 +1587,7 @@ export function AdminPage({
                   }}
                 />
               </label>
-              <span className="page-subtitle" style={{ margin: 0 }}>
+              <span className="page-subtitle admin-upload-hint">
                 Files download automatically when their link is opened.
               </span>
             </div>
@@ -1497,7 +1623,7 @@ export function AdminPage({
                           {window.location.origin + file.downloadUrl}
                         </a>
                       </td>
-                      <td style={{ display: 'flex', gap: 6 }}>
+                      <td className="admin-table-actions">
                         <button
                           type="button"
                           className="icon-plain"

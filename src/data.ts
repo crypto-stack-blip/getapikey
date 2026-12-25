@@ -15,7 +15,7 @@ export const TIER_SHORT: Record<Tier, string> = {
 export const initialProjects: Project[] = [
   {
     id: 'proj-starter',
-    name: 'DIL Starter',
+    name: 'DΞL Starter',
     description: 'Default project for prototypes and quick tests.',
     tier: 'free',
     created: '2025-08-22',
@@ -90,7 +90,7 @@ export const initialProjects: Project[] = [
 export const initialKeys: ApiKey[] = [
   {
     id: 'key-1',
-    name: 'DIL API Key',
+    name: 'DΞL API Key',
     secret: 'sk-ant-D9xK2mQ7vL4nR8tW3yB6cF1hJ5pZ0eUa4f7a',
     projectId: 'proj-starter',
     created: '2025-08-22',

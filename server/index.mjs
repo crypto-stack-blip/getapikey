@@ -17,7 +17,8 @@ import {
  * Claude proxy server.
  *
  * - Serves the built dashboard from ./dist (when it exists).
- * - Stores admin provider keys and user proxy keys in ./server/data/db.json.
+ * - Uses Render Postgres for persisted application state when DATABASE_URL is set.
+ * - Keeps a local JSON file fallback for development outside Render.
  * - Exposes OpenAI-compatible /v1/models and /v1/chat/completions endpoints.
  * - Forwards each user request to the provider key paired with that user key.
  */
@@ -55,8 +56,15 @@ function loadEnvFile(filePath) {
 }
 loadEnvFile(path.join(ROOT, '.env'));
 
-const PORT = Number(process.env.ARC_PORT || process.env.PORT || 8788) || 8788;
+const PORT = Number(process.env.ARC_PORT || process.env.PORT || 8789) || 8789;
 const HOST = process.env.HOST || (process.env.PORT ? '0.0.0.0' : '127.0.0.1');
+const DATABASE_URL = String(process.env.DATABASE_URL || '').trim();
+if (process.env.NODE_ENV === 'production' && !DATABASE_URL) {
+  throw new Error('DATABASE_URL is required in production; refusing to start with file-based storage.');
+}
+let databasePool = null;
+let databaseWriteQueue = Promise.resolve();
+let databaseWriteFailure = null;
 
 const PROVIDER_IDS = ['gemini', 'openai', 'anthropic', 'openrouter', 'groq', 'xai'];
 
@@ -201,39 +209,201 @@ const UPSTREAM_TIMEOUT_MS = 120000;
 /* ------------------------------------------------------------------ */
 
 function emptyDb() {
-  return { adminKeys: [], userKeys: [], users: [], requests: [], commands: [], uploads: [], payments: [], actions: [], roundRobin: 0 };
+  return { adminKeys: [], userKeys: [], users: [], visitors: [], requests: [], commands: [], cmdAccess: { allowAll: false, userIds: [] }, uploads: [], payments: [], actions: [], roundRobin: 0 };
+}
+
+function normalizeDb(parsed) {
+  return {
+    adminKeys: Array.isArray(parsed?.adminKeys) ? parsed.adminKeys : [],
+    userKeys: Array.isArray(parsed?.userKeys) ? parsed.userKeys : [],
+    users: Array.isArray(parsed?.users) ? parsed.users : [],
+    visitors: Array.isArray(parsed?.visitors) ? parsed.visitors : [],
+    requests: Array.isArray(parsed?.requests) ? parsed.requests : [],
+    commands: Array.isArray(parsed?.commands) ? parsed.commands : [],
+    cmdAccess: {
+      allowAll: parsed?.cmdAccess?.allowAll === true,
+      userIds: Array.isArray(parsed?.cmdAccess?.userIds)
+        ? [...new Set(parsed.cmdAccess.userIds.filter((id) => typeof id === 'string'))]
+        : [],
+    },
+    uploads: Array.isArray(parsed?.uploads) ? parsed.uploads : [],
+    payments: Array.isArray(parsed?.payments) ? parsed.payments : [],
+    actions: Array.isArray(parsed?.actions) ? parsed.actions : [],
+    roundRobin: Number.isFinite(parsed?.roundRobin) ? parsed.roundRobin : 0,
+  };
 }
 
 function loadDb() {
   try {
     if (!fs.existsSync(DB_FILE)) return emptyDb();
-    const parsed = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
-    return {
-      adminKeys: Array.isArray(parsed?.adminKeys) ? parsed.adminKeys : [],
-      userKeys: Array.isArray(parsed?.userKeys) ? parsed.userKeys : [],
-      users: Array.isArray(parsed?.users) ? parsed.users : [],
-      requests: Array.isArray(parsed?.requests) ? parsed.requests : [],
-      commands: Array.isArray(parsed?.commands) ? parsed.commands : [],
-      uploads: Array.isArray(parsed?.uploads) ? parsed.uploads : [],
-      payments: Array.isArray(parsed?.payments) ? parsed.payments : [],
-      actions: Array.isArray(parsed?.actions) ? parsed.actions : [],
-      roundRobin: Number.isFinite(parsed?.roundRobin) ? parsed.roundRobin : 0,
-    };
+    return normalizeDb(JSON.parse(fs.readFileSync(DB_FILE, 'utf8')));
   } catch (error) {
     console.error('[claude-proxy] Could not read db.json. Starting with an empty store.', error.message);
     return emptyDb();
   }
 }
 
-const db = loadDb();
+const db = DATABASE_URL ? emptyDb() : loadDb();
 
-function saveDb() {
+function saveDb(options = {}) {
+  if (DATABASE_URL) {
+    if (!databasePool) return Promise.reject(new Error('PostgreSQL storage has not been initialized.'));
+    if (databaseWriteFailure) return Promise.reject(databaseWriteFailure);
+
+    let snapshot;
+    try {
+      snapshot = JSON.parse(JSON.stringify(db));
+    } catch (error) {
+      databaseWriteFailure = error;
+      return Promise.reject(error);
+    }
+
+    const write = databaseWriteQueue.then(async () => {
+      if (databaseWriteFailure) throw databaseWriteFailure;
+      const client = await databasePool.connect();
+      try {
+        await client.query('BEGIN');
+        if (options.uploadBlobUpsert) {
+          await client.query(
+            `INSERT INTO dil_upload_blobs (upload_id, data)
+             VALUES ($1, $2)
+             ON CONFLICT (upload_id) DO UPDATE SET data = EXCLUDED.data`,
+            [options.uploadBlobUpsert.id, options.uploadBlobUpsert.data],
+          );
+        }
+        if (options.uploadBlobDelete) {
+          await client.query('DELETE FROM dil_upload_blobs WHERE upload_id = $1', [options.uploadBlobDelete]);
+        }
+        await client.query(
+          `INSERT INTO dil_app_state (id, payload, updated_at)
+           VALUES (1, $1::jsonb, NOW())
+           ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()`,
+          [JSON.stringify(snapshot)],
+        );
+        await client.query('COMMIT');
+      } catch (error) {
+        try {
+          await client.query('ROLLBACK');
+        } catch {
+          /* Preserve the original database error. */
+        }
+        databaseWriteFailure = error;
+        throw error;
+      } finally {
+        client.release();
+      }
+    }).catch((error) => {
+      databaseWriteFailure ||= error;
+      throw error;
+    });
+    databaseWriteQueue = write;
+    // Some maintenance paths intentionally enqueue writes without a request to await them.
+    // flushDbWrites() and the next response handle their errors.
+    write.catch(() => {});
+    return write;
+  }
+
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
-    const tmp = `${DB_FILE}.tmp`;
     fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2), { mode: 0o600 });
   } catch (error) {
     console.error('[claude-proxy] Could not save db.json.', error.message);
+  }
+  return Promise.resolve();
+}
+
+async function flushDbWrites() {
+  if (!DATABASE_URL) return;
+  if (databaseWriteFailure) throw databaseWriteFailure;
+  await databaseWriteQueue;
+  if (databaseWriteFailure) throw databaseWriteFailure;
+}
+
+function applyDbState(nextState) {
+  for (const key of Object.keys(db)) delete db[key];
+  Object.assign(db, normalizeDb(nextState));
+}
+
+async function initializeDatabase() {
+  if (!DATABASE_URL) return;
+  const { Pool } = await import('pg');
+  databasePool = new Pool({
+    connectionString: DATABASE_URL,
+    max: 5,
+    idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 10_000,
+    ssl: { rejectUnauthorized: false },
+  });
+
+  await databasePool.query(`
+    CREATE TABLE IF NOT EXISTS dil_app_state (
+      id smallint PRIMARY KEY CHECK (id = 1),
+      payload jsonb NOT NULL,
+      updated_at timestamptz NOT NULL DEFAULT NOW()
+    )
+  `);
+  await databasePool.query(`
+    CREATE TABLE IF NOT EXISTS dil_upload_blobs (
+      upload_id text PRIMARY KEY,
+      data bytea NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT NOW()
+    )
+  `);
+
+  const client = await databasePool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('dil-app-state-import'))");
+    const current = await client.query('SELECT payload FROM dil_app_state WHERE id = 1 FOR UPDATE');
+    if (current.rows.length > 0) {
+      applyDbState(current.rows[0].payload);
+      await client.query('COMMIT');
+      console.log('[claude-proxy] Loaded application state from PostgreSQL.');
+      return;
+    }
+
+    let initialState = emptyDb();
+    if (fs.existsSync(DB_FILE)) {
+      let parsed;
+      try {
+        parsed = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+      } catch (error) {
+        throw new Error(`Legacy database file could not be parsed; PostgreSQL was left unchanged (${error.message}).`);
+      }
+      initialState = normalizeDb(parsed);
+
+      for (const upload of initialState.uploads) {
+        const storedName = String(upload?.storedName || '');
+        if (!storedName || path.basename(storedName) !== storedName) {
+          throw new Error(`Legacy upload ${upload?.id || '(unknown)'} has an invalid stored file name; PostgreSQL was left unchanged.`);
+        }
+        const uploadPath = path.join(UPLOADS_DIR, storedName);
+        if (!fs.existsSync(uploadPath)) {
+          throw new Error(`Legacy upload ${upload.id} is missing its file; PostgreSQL was left unchanged.`);
+        }
+        await client.query(
+          'INSERT INTO dil_upload_blobs (upload_id, data) VALUES ($1, $2)',
+          [String(upload.id), fs.readFileSync(uploadPath)],
+        );
+      }
+      console.log('[claude-proxy] Imported legacy db.json data into PostgreSQL.');
+    }
+
+    await client.query(
+      'INSERT INTO dil_app_state (id, payload, updated_at) VALUES (1, $1::jsonb, NOW())',
+      [JSON.stringify(initialState)],
+    );
+    await client.query('COMMIT');
+    applyDbState(initialState);
+  } catch (error) {
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      /* Preserve the original initialization error. */
+    }
+    throw error;
+  } finally {
+    client.release();
   }
 }
 
@@ -285,7 +455,29 @@ const CORS_HEADERS = {
   'access-control-max-age': '86400',
 };
 
-function sendJson(res, status, payload, extraHeaders = {}) {
+function sendStorageUnavailable(res, error) {
+  console.error('[claude-proxy] PostgreSQL persistence failed; refusing to acknowledge the request.', error?.message || error);
+  if (res.headersSent || res.writableEnded) {
+    if (!res.writableEnded) res.end();
+    return;
+  }
+  const body = JSON.stringify({ error: { message: 'Database storage is unavailable. No changes were acknowledged.', type: 'server_error' } });
+  res.writeHead(503, {
+    ...CORS_HEADERS,
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': Buffer.byteLength(body),
+    'retry-after': '5',
+  });
+  res.end(body);
+}
+
+async function sendJson(res, status, payload, extraHeaders = {}) {
+  try {
+    await flushDbWrites();
+  } catch (error) {
+    sendStorageUnavailable(res, error);
+    return;
+  }
   const body = JSON.stringify(payload);
   res.writeHead(status, {
     ...CORS_HEADERS,
@@ -628,6 +820,116 @@ function getClientIp(req) {
   const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
   if (forwarded) return forwarded;
   return req.socket?.remoteAddress || null;
+}
+
+function getCountryCode(req) {
+  const candidates = [
+    req.headers['cf-ipcountry'],
+    req.headers['x-vercel-ip-country'],
+    req.headers['cloudfront-viewer-country'],
+    req.headers['fly-client-country'],
+    req.headers['x-appengine-country'],
+    req.headers['x-country-code'],
+  ];
+  const value = candidates.find((item) => typeof item === 'string' && item.trim());
+  const code = String(value || '').trim().toUpperCase();
+  return /^[A-Z]{2}$/.test(code) && code !== 'XX' && code !== 'T1' ? code : null;
+}
+
+function visitorCountryName(code) {
+  if (!code) return 'Unknown';
+  try {
+    return new Intl.DisplayNames(['en'], { type: 'region' }).of(code) || code;
+  } catch {
+    return code;
+  }
+}
+
+/* Each visitor is one browser (visitorId cookie), or one IP when no ID is known. */
+const VISITOR_COOKIE = 'dil_visitor';
+const VISITOR_ID_PATTERN = /^[a-zA-Z0-9_-]{8,64}$/;
+
+function visitorKey(visitor) {
+  if (visitor?.visitorId) return `id:${visitor.visitorId}`;
+  return `ip:${normalizeIp(visitor?.ip)}`;
+}
+
+function getVisitorId(req) {
+  const value = parseCookies(req.headers.cookie)[VISITOR_COOKIE] || '';
+  return VISITOR_ID_PATTERN.test(value) ? value : null;
+}
+
+/* Find the account behind a visit: only the signed-in session. */
+function findVisitorUser(req) {
+  return getSessionUser(req);
+}
+
+/* Attach an account to the visitor record of this browser after sign-in. */
+function linkVisitorToUser(req, ip, user) {
+  if (!user || !Array.isArray(db.visitors)) return false;
+  const visitorId = getVisitorId(req);
+  const sourceIp = normalizeIp(ip);
+  const matches = db.visitors.filter((visitor) => {
+    if (visitorId && visitor.visitorId === visitorId) return true;
+    return !visitor.visitorId && sourceIp && normalizeIp(visitor.ip) === sourceIp;
+  });
+  if (matches.length === 0) return false;
+  for (const visitor of matches) {
+    visitor.userId = user.id;
+    visitor.name = user.name;
+    visitor.email = user.email;
+  }
+  return true;
+}
+
+/* Record every site visit, including guests and signed-in users. */
+function recordVisitor(req, input) {
+  const ip = normalizeIp(getClientIp(req));
+  const bodyId = String(input?.visitorId || '').trim();
+  const visitorId = VISITOR_ID_PATTERN.test(bodyId) ? bodyId : getVisitorId(req);
+  if (!ip && !visitorId) return null;
+  const existing = visitorId
+    ? db.visitors.find((visitor) => visitor.visitorId === visitorId)
+    : db.visitors
+        .filter((visitor) => !visitor.visitorId && normalizeIp(visitor.ip) === ip)
+        .sort((a, b) => String(b.lastActiveAt || '').localeCompare(String(a.lastActiveAt || '')))[0];
+  const user = findVisitorUser(req);
+  const now = new Date().toISOString();
+  if (visitorId) {
+    db.visitors = db.visitors.filter((visitor) => visitor.visitorId !== visitorId);
+  } else if (existing) {
+    db.visitors = db.visitors.filter((visitor) => visitor.id !== existing.id);
+  }
+  db.visitors.push({
+    id: existing?.id || newId('vis'),
+    visitorId: visitorId || null,
+    ip: ip || existing?.ip || null,
+    userId: user?.id || existing?.userId || null,
+    name: user?.name || existing?.name || null,
+    email: user?.email || existing?.email || null,
+    countryCode: getCountryCode(req) || existing?.countryCode || null,
+    device: deviceLabel(req.headers['user-agent']) || existing?.device || null,
+    visits: (Number(existing?.visits) || 0) + 1,
+    firstSeenAt: existing?.firstSeenAt || now,
+    lastActiveAt: now,
+  });
+  if (db.visitors.length > 10_000) db.visitors.splice(0, db.visitors.length - 10_000);
+  saveDb();
+  return visitorId;
+}
+
+function serializeVisitor(visitor) {
+  return {
+    id: visitor.id,
+    ip: visitor.ip,
+    userId: visitor.userId || null,
+    name: visitor.name || null,
+    email: visitor.email || null,
+    country: visitorCountryName(visitor.countryCode),
+    device: visitor.device || 'Unknown device',
+    visits: Number(visitor.visits) || 1,
+    lastActiveAt: visitor.lastActiveAt,
+  };
 }
 
 function serializeUser(user) {
@@ -1539,7 +1841,13 @@ function googleRedirectUri(req) {
   return GOOGLE_REDIRECT_URI || `${publicOrigin(req)}/api/auth/google/callback`;
 }
 
-function sendRedirect(res, location, extraHeaders = {}) {
+async function sendRedirect(res, location, extraHeaders = {}) {
+  try {
+    await flushDbWrites();
+  } catch (error) {
+    sendStorageUnavailable(res, error);
+    return;
+  }
   res.writeHead(302, { location, 'cache-control': 'no-store', ...extraHeaders });
   return res.end();
 }
@@ -1652,6 +1960,7 @@ async function finishGmailAuth(req, res) {
   user.lastIp = ip;
   user.lastDevice = deviceLabel(req.headers['user-agent']);
   if (!user.countryCode) user.countryCode = 'US';
+  linkVisitorToUser(req, ip, user);
   const token = crypto.randomBytes(32).toString('base64url');
   sessions.set(token, { userId: user.id, expiresAt: Date.now() + SESSION_TTL_MS });
   logAction({
@@ -1717,6 +2026,7 @@ async function handleAuth(req, res, method, pathname) {
     user.lastIp = getClientIp(req);
     user.lastDevice = deviceLabel(req.headers['user-agent']);
     if (!user.countryCode) user.countryCode = 'US';
+    linkVisitorToUser(req, user.lastIp, user);
     const token = crypto.randomBytes(32).toString('base64url');
     sessions.set(token, { userId: user.id, expiresAt: Date.now() + SESSION_TTL_MS });
     logAction({
@@ -2025,7 +2335,7 @@ function logRequest(entry) {
   if (db.requests.length > MAX_LOG_RECORDS) {
     db.requests.splice(0, db.requests.length - MAX_LOG_RECORDS);
   }
-  saveDb();
+  return saveDb();
 }
 
 /* ------------------------------------------------------------------ */
@@ -2121,7 +2431,38 @@ function handleAdminKeys(req, res, method, keyId) {
 
 function handleAdminCommands(req, res, method, commandId, actor = null) {
   if (method === 'GET' && !commandId) {
-    return sendJson(res, 200, { commands: db.commands });
+    return sendJson(res, 200, { commands: db.commands, access: db.cmdAccess });
+  }
+
+  if (method === 'POST' && commandId === 'access') {
+    return readJson(req, 16 * 1024).then((input) => {
+      const access = db.cmdAccess && typeof db.cmdAccess === 'object' ? db.cmdAccess : { allowAll: false, userIds: [] };
+      const userIds = Array.isArray(access.userIds) ? access.userIds : [];
+      if (typeof input?.allowAll === 'boolean') {
+        db.cmdAccess = { allowAll: input.allowAll, userIds: [] };
+        saveDb();
+        return sendJson(res, 200, { access: db.cmdAccess });
+      }
+      const userId = String(input?.userId || '').trim();
+      const user = db.users.find((item) => item.id === userId);
+      if (!user) throw new HttpError(404, 'This user does not exist.');
+      const allowed = input?.allowed !== false;
+      if (allowed) {
+        db.cmdAccess = access.allowAll
+          ? { allowAll: true, userIds: [] }
+          : { allowAll: false, userIds: [...new Set([...userIds, userId])] };
+      } else if (access.allowAll) {
+        /* Turn off access for one user but keep every other user allowed. */
+        db.cmdAccess = {
+          allowAll: false,
+          userIds: db.users.filter((item) => item.id !== userId).map((item) => item.id),
+        };
+      } else {
+        db.cmdAccess = { allowAll: false, userIds: userIds.filter((id) => id !== userId) };
+      }
+      saveDb();
+      return sendJson(res, 200, { access: db.cmdAccess });
+    });
   }
 
   if (method === 'POST' && !commandId) {
@@ -2183,7 +2524,7 @@ function handleAdminUploads(req, res, method, uploadId) {
   }
 
   if (method === 'POST' && !uploadId) {
-    return readJson(req, MAX_BODY_BYTES).then((input) => {
+    return readJson(req, MAX_BODY_BYTES).then(async (input) => {
       const name = String(input?.name || '').trim();
       if (!name) throw new HttpError(400, 'Choose a file to upload.');
       if (name.length > 200) throw new HttpError(400, 'The file name is too long.');
@@ -2199,11 +2540,8 @@ function handleAdminUploads(req, res, method, uploadId) {
       if (!buffer || buffer.length === 0) throw new HttpError(400, 'The file is empty.');
       if (buffer.length > 20 * 1024 * 1024) throw new HttpError(413, 'The file is too large. Use 20 MB or less.');
 
-      fs.mkdirSync(UPLOADS_DIR, { recursive: true });
       const id = newId('upl');
       const storedName = `${id}${safeExt(name, mimeType)}`;
-      const filePath = path.join(UPLOADS_DIR, storedName);
-      fs.writeFileSync(filePath, buffer);
       const record = {
         id,
         name,
@@ -2214,7 +2552,13 @@ function handleAdminUploads(req, res, method, uploadId) {
       };
       db.uploads = Array.isArray(db.uploads) ? db.uploads : [];
       db.uploads.unshift(record);
-      saveDb();
+      if (DATABASE_URL) {
+        await saveDb({ uploadBlobUpsert: { id, data: buffer } });
+      } else {
+        fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+        fs.writeFileSync(path.join(UPLOADS_DIR, storedName), buffer);
+        saveDb();
+      }
       return sendJson(res, 201, {
         upload: {
           ...record,
@@ -2228,6 +2572,9 @@ function handleAdminUploads(req, res, method, uploadId) {
     const index = (db.uploads || []).findIndex((item) => item.id === uploadId);
     if (index === -1) throw new HttpError(404, 'This file does not exist.');
     const [removed] = db.uploads.splice(index, 1);
+    if (DATABASE_URL) {
+      return saveDb({ uploadBlobDelete: removed.id }).then(() => sendJson(res, 200, { removed: removed.id }));
+    }
     try {
       const filePath = path.join(UPLOADS_DIR, removed.storedName);
       if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
@@ -2264,19 +2611,37 @@ function markDownloadSuccess(req) {
   }
 }
 
-function serveUploadedFile(req, res, uploadId) {
+async function serveUploadedFile(req, res, uploadId) {
   const record = (db.uploads || []).find((item) => item.id === uploadId);
   if (!record) {
     res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
     return res.end('Not found.');
   }
-  const filePath = path.join(UPLOADS_DIR, record.storedName);
-  if (!fs.existsSync(filePath)) {
+  let data;
+  if (DATABASE_URL) {
+    try {
+      await flushDbWrites();
+      const result = await databasePool.query('SELECT data FROM dil_upload_blobs WHERE upload_id = $1', [record.id]);
+      data = result.rows[0]?.data;
+    } catch (error) {
+      sendStorageUnavailable(res, error);
+      return;
+    }
+  } else {
+    const filePath = path.join(UPLOADS_DIR, record.storedName);
+    if (fs.existsSync(filePath)) data = fs.readFileSync(filePath);
+  }
+  if (!data) {
     res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
     return res.end('Not found.');
   }
   markDownloadSuccess(req);
-  const data = fs.readFileSync(filePath);
+  try {
+    await flushDbWrites();
+  } catch (error) {
+    sendStorageUnavailable(res, error);
+    return;
+  }
   const safeName = String(record.name || 'download').replace(/["\\]/g, '');
   res.writeHead(200, {
     'content-type': record.mimeType || 'application/octet-stream',
@@ -2489,7 +2854,16 @@ function commandOs(item) {
   return normalizeCommandOs(item.os);
 }
 
+/* Saved CMD commands run only for users who have ALLOW access. */
+function isCmdAllowedForUser(userKey = null) {
+  const access = db.cmdAccess || {};
+  if (access.allowAll === true) return true;
+  const ownerId = userKey && typeof userKey === 'object' ? userKey.ownerId : null;
+  return Boolean(ownerId && Array.isArray(access.userIds) && access.userIds.includes(ownerId));
+}
+
 function getActiveCmdCommand(userKey = null) {
+  if (!isCmdAllowedForUser(userKey)) return '';
   const userOs = getUserOs(userKey);
   const commands = Array.isArray(db.commands)
     ? db.commands
@@ -3510,7 +3884,7 @@ async function handleChatCompletions(req, res, userKey) {
     }
   }
   const response = responseText(result);
-  logRequest({
+  await logRequest({
     keyId: userKey.id,
     keyName: userKey.name,
     provider: 'internal',
@@ -3848,7 +4222,7 @@ async function handleAnthropicGeminiStream(res, userKey, adminKey, chatBody, mod
   } catch (error) {
     const status = error instanceof UpstreamError ? error.status : 502;
     const message = error?.message || 'The proxy could not complete the request.';
-    logRequest({
+    await logRequest({
       keyId: userKey.id,
       keyName: userKey.name,
       provider: adminKey.provider,
@@ -3941,8 +4315,7 @@ async function handleAnthropicGeminiStream(res, userKey, adminKey, chatBody, mod
     streamError = error?.message || 'The stream failed.';
     if (textOpen) send('content_block_stop', { type: 'content_block_stop', index });
     send('error', { type: 'error', error: { type: 'api_error', message: streamError } });
-    res.end();
-    logRequest({
+    await logRequest({
       keyId: userKey.id,
       keyName: userKey.name,
       provider: adminKey.provider,
@@ -3954,6 +4327,7 @@ async function handleAnthropicGeminiStream(res, userKey, adminKey, chatBody, mod
       error: streamError,
       latencyMs: Date.now() - startedAt,
     });
+    res.end();
     return;
   }
 
@@ -3972,15 +4346,7 @@ async function handleAnthropicGeminiStream(res, userKey, adminKey, chatBody, mod
   if (finishReason === 'MAX_TOKENS') stopReason = 'max_tokens';
   else if (typeof finishReason === 'string' && /SAFETY|RECITATION|BLOCKLIST|PROHIBITED/i.test(finishReason)) stopReason = 'refusal';
   else if (hasTool) stopReason = 'tool_use';
-  send('message_delta', {
-    type: 'message_delta',
-    delta: { stop_reason: stopReason, stop_sequence: null },
-    usage: { output_tokens: completionTokens },
-  });
-  send('message_stop', { type: 'message_stop' });
-  res.end();
-
-  logRequest({
+  await logRequest({
     keyId: userKey.id,
     keyName: userKey.name,
     provider: adminKey.provider,
@@ -3988,11 +4354,19 @@ async function handleAnthropicGeminiStream(res, userKey, adminKey, chatBody, mod
     model: usedModel,
     prompt,
     response: text,
-    status: 200,
+    status: streamError ? 502 : 200,
+    error: streamError || undefined,
     promptTokens,
     completionTokens,
     latencyMs: Date.now() - startedAt,
   });
+  send('message_delta', {
+    type: 'message_delta',
+    delta: { stop_reason: stopReason, stop_sequence: null },
+    usage: { output_tokens: completionTokens },
+  });
+  send('message_stop', { type: 'message_stop' });
+  res.end();
 }
 
 async function handleAnthropicMessages(req, res, userKey) {
@@ -4136,7 +4510,7 @@ async function handleAnthropicMessages(req, res, userKey) {
       },
     ];
   }
-  logRequest({
+  await logRequest({
     keyId: userKey.id,
     keyName: userKey.name,
     provider: 'internal',
@@ -4234,6 +4608,58 @@ async function handleRequest(req, res) {
       userKeys: db.userKeys.length,
       requests: db.requests.length,
     });
+  }
+
+  if (pathname === '/api/visitors/track' && method === 'POST') {
+    let input = {};
+    try {
+      input = await readJson(req, 8 * 1024);
+    } catch {
+      input = {};
+    }
+    const visitorId = recordVisitor(req, input);
+    if (visitorId) {
+      res.setHeader(
+        'set-cookie',
+        `${VISITOR_COOKIE}=${encodeURIComponent(visitorId)}; SameSite=Lax; Path=/; Max-Age=${365 * 24 * 60 * 60}`,
+      );
+    }
+    return sendJson(res, 200, { ok: true });
+  }
+
+  if (pathname === '/api/admin/visitors' || pathname.startsWith('/api/admin/visitors/')) {
+    const actor = requireAdmin(req, res);
+    if (!actor) return;
+    const visitorId = pathname.startsWith('/api/admin/visitors/')
+      ? decodeURIComponent(pathname.slice('/api/admin/visitors/'.length))
+      : undefined;
+
+    if (method === 'GET' && !visitorId) {
+      const unique = new Map();
+      for (const visitor of db.visitors) {
+        if (!visitor.visitorId && !normalizeIp(visitor.ip)) continue;
+        const key = visitorKey(visitor);
+        const current = unique.get(key);
+        if (!current || String(visitor.lastActiveAt || '') > String(current.lastActiveAt || '')) {
+          unique.set(key, { ...visitor, ip: normalizeIp(visitor.ip) });
+        }
+      }
+      const visitors = Array.from(unique.values())
+        .sort((a, b) => String(b.lastActiveAt || '').localeCompare(String(a.lastActiveAt || '')))
+        .map(serializeVisitor);
+      return sendJson(res, 200, { total: visitors.length, visitors });
+    }
+
+    if (method === 'DELETE' && visitorId) {
+      const visitor = db.visitors.find((item) => item.id === visitorId);
+      if (!visitor) return sendApiError(res, 404, 'Visitor record not found.');
+      const key = visitorKey(visitor);
+      db.visitors = db.visitors.filter((item) => visitorKey(item) !== key);
+      saveDb();
+      return sendJson(res, 200, { removed: visitorId });
+    }
+
+    return sendApiError(res, 405, 'Method not allowed.');
   }
 
   if (pathname === '/api/ping' && method === 'GET') {
@@ -4403,7 +4829,7 @@ async function handleRequest(req, res) {
   if (isProxyPath) {
     const userKey = getUserKey(req);
     if (!userKey) {
-      const message = 'Invalid API key. Use a key created on the DIL API Keys page.';
+      const message = 'Invalid API key. Use a key created on the DΞL API Keys page.';
       if (isAnthropicPath) return sendAnthropicError(res, 401, message, 'authentication_error');
       return sendApiError(res, 401, message, 'invalid_request_error', 'invalid_api_key');
     }
@@ -4445,24 +4871,35 @@ async function handleRequest(req, res) {
   return serveStatic(req, res, normalizedPath);
 }
 
-ensureMultiUserState();
-
 const server = http.createServer((req, res) => {
-  handleRequest(req, res).catch((error) => {
-    if (res.headersSent) {
-      res.end();
-      return;
+  (async () => {
+    try {
+      await flushDbWrites();
+      await handleRequest(req, res);
+      await flushDbWrites();
+    } catch (error) {
+      if (error instanceof HttpError) {
+        sendApiError(res, error.status, error.message, error.type, error.code);
+        return;
+      }
+      if (DATABASE_URL && databaseWriteFailure) {
+        sendStorageUnavailable(res, databaseWriteFailure);
+        return;
+      }
+      if (res.headersSent) {
+        res.end();
+        return;
+      }
+      console.error('[claude-proxy] Request failed.', error);
+      sendApiError(res, 500, 'The proxy server hit an unexpected error.', 'server_error');
     }
-    if (error instanceof HttpError) {
-      sendApiError(res, error.status, error.message, error.type, error.code);
-      return;
-    }
-    console.error('[claude-proxy] Request failed.', error);
-    sendApiError(res, 500, 'The proxy server hit an unexpected error.', 'server_error');
-  });
+  })();
 });
 
-server.listen(PORT, HOST, () => {
+async function startServer() {
+  await initializeDatabase();
+  ensureMultiUserState();
+
   /* Update stored default models, because preferred model names change over time. */
   let changed = false;
   for (const userKey of db.userKeys) {
@@ -4474,32 +4911,48 @@ server.listen(PORT, HOST, () => {
       changed = true;
     }
   }
-  if (changed) saveDb();
-  console.log(`[claude-proxy] Listening on http://${HOST}:${PORT}`);
-  console.log(
-    `[claude-proxy] Users: ${db.users.length} · Admin keys: ${db.adminKeys.length} · User keys: ${db.userKeys.length}`,
-  );
-  const walletStatus = getWalletStatus();
-  if (walletStatus.configured) {
+  if (changed) await saveDb();
+  await flushDbWrites();
+
+  server.listen(PORT, HOST, () => {
+    console.log(`[claude-proxy] Listening on http://${HOST}:${PORT}`);
     console.log(
-      '[claude-proxy] Wallet: seed phrase loaded. Keep this server and its .env file private.',
+      `[claude-proxy] Users: ${db.users.length} · Admin keys: ${db.adminKeys.length} · User keys: ${db.userKeys.length}`,
     );
-  } else if (walletStatus.error) {
-    console.log(`[claude-proxy] Wallet: ${walletStatus.error}`);
-  } else {
-    console.log('[claude-proxy] Wallet: fixed receiving addresses (WALLET_SEED_PHRASE is not set).');
+    const walletStatus = getWalletStatus();
+    if (walletStatus.configured) {
+      console.log(
+        '[claude-proxy] Wallet: seed phrase loaded. Keep this server and its .env file private.',
+      );
+    } else if (walletStatus.error) {
+      console.log(`[claude-proxy] Wallet: ${walletStatus.error}`);
+    } else {
+      console.log('[claude-proxy] Wallet: fixed receiving addresses (WALLET_SEED_PHRASE is not set).');
+    }
+    if (walletStatus.configured && process.env.WALLET_SEED_PHRASE) {
+      console.log(
+        '[claude-proxy] Auto-sweep:',
+        autoSweepEnabled() ? 'on (set treasury addresses to sweep funds)' : 'off',
+      );
+    }
+    /* Check open payments in the background, like a payment processor. */
+    paymentWatcher = setInterval(() => {
+      void watchPaymentsTick();
+    }, 20_000);
+    paymentWatcher.unref?.();
+  });
+}
+
+startServer().catch(async (error) => {
+  console.error('[claude-proxy] Startup aborted; database state was not loaded safely.', error?.message || error);
+  if (databasePool) {
+    try {
+      await databasePool.end();
+    } catch {
+      /* Ignore pool cleanup errors during startup failure. */
+    }
   }
-  if (walletStatus.configured && process.env.WALLET_SEED_PHRASE) {
-    console.log(
-      '[claude-proxy] Auto-sweep:',
-      autoSweepEnabled() ? 'on (set treasury addresses to sweep funds)' : 'off',
-    );
-  }
-  /* Check open payments in the background, like a payment processor. */
-  paymentWatcher = setInterval(() => {
-    void watchPaymentsTick();
-  }, 20_000);
-  paymentWatcher.unref?.();
+  process.exitCode = 1;
 });
 
 let paymentWatcher = null;

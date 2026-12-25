@@ -140,7 +140,7 @@ interface CreateKeyModalProps {
 
 export function CreateKeyModal({ projects, defaultProjectId, onClose, onCreate }: CreateKeyModalProps) {
   const imported = useMemo(() => projects.filter((project) => project.imported), [projects]);
-  const [name, setName] = useState('DIL API Key');
+  const [name, setName] = useState('DΞL API Key');
   const [projectId, setProjectId] = useState(
     imported.find((project) => project.id === defaultProjectId)?.id ?? imported[0]?.id ?? '',
   );
@@ -455,7 +455,7 @@ export function ImportProjectsModal({
   return (
     <Modal
       title="Import projects"
-      subtitle="Choose projects to manage in DIL. Their API keys will appear on the API Keys page."
+      subtitle="Choose projects to manage in DΞL. Their API keys will appear on the API Keys page."
       onClose={onClose}
       footer={
         <>

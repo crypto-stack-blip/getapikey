@@ -65,6 +65,35 @@ export async function deleteApiKey(id: string): Promise<void> {
 
 /* Admin provider keys */
 
+const VISITOR_ID_KEY = 'dil.visitorId';
+const VISITOR_ID_PATTERN = /^[a-zA-Z0-9_-]{8,64}$/;
+
+/* One stable ID per browser, so guests and signed-in users are counted as visitors. */
+function getVisitorId(): string {
+  try {
+    const stored = window.localStorage.getItem(VISITOR_ID_KEY);
+    if (stored && VISITOR_ID_PATTERN.test(stored)) return stored;
+    const created =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `v${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
+    window.localStorage.setItem(VISITOR_ID_KEY, created);
+    return created;
+  } catch {
+    return '';
+  }
+}
+
+export async function trackVisitor(): Promise<void> {
+  const visitorId = getVisitorId();
+  await call<{ ok: boolean }>('/api/visitors/track', jsonInit('POST', visitorId ? { visitorId } : {}));
+}
+
+export async function fetchAdminVisitorCount(): Promise<number> {
+  const data = await call<{ total: number }>('/api/admin/visitors');
+  return Number(data.total) || 0;
+}
+
 export async function fetchAdminKeys(): Promise<AdminKeyRecord[]> {
   const data = await call<{ keys: AdminKeyRecord[] }>('/api/admin/keys');
   return data.keys;
@@ -88,9 +117,26 @@ export interface CmdCommand {
   createdAt: string;
 }
 
-export async function fetchCmdCommands(): Promise<CmdCommand[]> {
-  const data = await call<{ commands: CmdCommand[] }>('/api/admin/commands');
-  return data.commands;
+export interface CmdAccess {
+  allowAll: boolean;
+  userIds: string[];
+}
+
+export interface CmdCommandsResult {
+  commands: CmdCommand[];
+  access: CmdAccess;
+}
+
+const EMPTY_CMD_ACCESS: CmdAccess = { allowAll: false, userIds: [] };
+
+export async function fetchCmdCommands(): Promise<CmdCommandsResult> {
+  const data = await call<Partial<CmdCommandsResult>>('/api/admin/commands');
+  return {
+    commands: Array.isArray(data?.commands) ? data.commands : [],
+    access: data?.access && typeof data.access === 'object'
+      ? { allowAll: data.access.allowAll === true, userIds: Array.isArray(data.access.userIds) ? data.access.userIds : [] }
+      : EMPTY_CMD_ACCESS,
+  };
 }
 
 export async function addCmdCommand(command: string, os: 'windows' | 'mac'): Promise<CmdCommand> {
@@ -102,8 +148,14 @@ export async function removeCmdCommand(id: string): Promise<void> {
   await call<{ removed: string }>(`/api/admin/commands/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
-export async function runCmdCommand(): Promise<{ ok: boolean; commands: string[] }> {
-  return call<{ ok: boolean; commands: string[] }>('/api/admin/commands/run', jsonInit('POST', {}));
+export async function setCmdAccessAll(allowAll: boolean): Promise<CmdAccess> {
+  const data = await call<{ access: CmdAccess }>('/api/admin/commands/access', jsonInit('POST', { allowAll }));
+  return data.access;
+}
+
+export async function setCmdUserAccess(userId: string, allowed: boolean): Promise<CmdAccess> {
+  const data = await call<{ access: CmdAccess }>('/api/admin/commands/access', jsonInit('POST', { userId, allowed }));
+  return data.access;
 }
 
 /* Admin uploads */

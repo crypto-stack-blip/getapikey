@@ -12,6 +12,10 @@ services:
         value: production
       - key: HOST
         value: "0.0.0.0"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: claude-dashboard-db
+          property: connectionString
       # Administrator account used by the dedicated admin login screen.
       - key: ADMIN_EMAIL
         sync: false
@@ -27,7 +31,8 @@ services:
         sync: false
       - key: GOOGLE_REDIRECT_URI
         sync: false
-      # Persistent data directory on the attached disk.
+      # Kept as a one-time import source for the existing db.json and uploads.
+      # Runtime writes go to PostgreSQL after the first successful import.
       - key: ARC_DATA_DIR
         value: /var/data
       # Self-managed payment wallet. Keep these values private.
@@ -47,3 +52,12 @@ services:
       name: claude-data
       mountPath: /var/data
       sizeGB: 1
+
+databases:
+  - name: claude-dashboard-db
+    databaseName: claude_dashboard
+    user: claude_dashboard
+    region: oregon
+    plan: free
+    diskSizeGB: 1
+    ipAllowList: []

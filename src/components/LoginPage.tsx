@@ -49,12 +49,12 @@ export function LoginPage({ onBack }: { onBack?: () => void }) {
           </div>
 
           <div className="login-story-copy">
-            <p className="login-story-kicker">DIL WORKSPACE</p>
+            <p className="login-story-kicker">DΞL WORKSPACE</p>
             <h2 id="login-story-title">Manage keys. Inspect requests.</h2>
-            <p>Organize API keys by project and review the calls your apps make through DIL.</p>
+            <p>Organize API keys by project and review the calls your apps make through DΞL.</p>
           </div>
 
-          <div className="login-workspace-overview" aria-label="What you can manage in DIL">
+          <div className="login-workspace-overview" aria-label="What you can manage in DΞL">
             <p className="login-workspace-overview-label">INSIDE YOUR WORKSPACE</p>
             {WORKSPACE_AREAS.map((area) => (
               <div className="login-workspace-row" key={area.code}>
@@ -73,7 +73,7 @@ export function LoginPage({ onBack }: { onBack?: () => void }) {
 
         <section className="login-card login-auth-card" aria-labelledby="login-title">
           <p className="login-card-kicker">ACCOUNT ACCESS</p>
-          <h1 className="login-title" id="login-title">Continue to DIL</h1>
+          <h1 className="login-title" id="login-title">Continue to DΞL</h1>
           <p className="login-subtitle">Create a new account or return to an existing workspace.</p>
 
           {signupPending && (
@@ -95,7 +95,7 @@ export function LoginPage({ onBack }: { onBack?: () => void }) {
                 <GoogleMark />
                 <span>Sign up with Google</span>
               </a>
-              <p>For a new DIL account.</p>
+              <p>For a new DΞL account.</p>
             </div>
 
             <div className="login-google-choice">
@@ -107,7 +107,7 @@ export function LoginPage({ onBack }: { onBack?: () => void }) {
                 <GoogleMark />
                 <span>Sign in with Google</span>
               </a>
-              <p>Use the Google account on your DIL profile.</p>
+              <p>Use the Google account on your DΞL profile.</p>
             </div>
           </div>
 

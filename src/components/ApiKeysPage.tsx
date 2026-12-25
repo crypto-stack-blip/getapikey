@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BarChart3,
+  ChartNoAxesCombined,
+  ClipboardCopy,
   ChevronDown,
-  CircleDollarSign,
-  Copy,
+  Ellipsis,
   FileText,
   Folder,
   FolderPlus,
+  HandCoins,
   KeyRound,
-  MoreVertical,
   Pencil,
   Plus,
   Trash2,
@@ -89,7 +89,7 @@ function KeyRow({
           aria-label={`Copy API key for ${apiKey.name}`}
           title="Copy API key"
         >
-          <Copy size={17} strokeWidth={1.8} />
+          <ClipboardCopy size={18} strokeWidth={1.9} />
         </button>
         <button
           type="button"
@@ -98,7 +98,7 @@ function KeyRow({
           aria-label={`View spend for ${apiKey.name}`}
           title="View spend"
         >
-          <CircleDollarSign size={17} strokeWidth={1.8} />
+          <HandCoins size={18} strokeWidth={1.9} />
         </button>
         <button
           type="button"
@@ -107,7 +107,7 @@ function KeyRow({
           aria-label={`View usage for ${apiKey.name}`}
           title="View usage"
         >
-          <BarChart3 size={17} strokeWidth={1.8} />
+          <ChartNoAxesCombined size={18} strokeWidth={1.9} />
         </button>
         <button
           type="button"
@@ -118,7 +118,7 @@ function KeyRow({
           aria-expanded={menuOpen}
           title="More actions"
         >
-          <MoreVertical size={17} strokeWidth={1.8} />
+          <Ellipsis size={18} strokeWidth={1.9} />
         </button>
       </div>
     </div>
@@ -377,7 +377,7 @@ export function ApiKeysPage({
         </span>
         <h2 id="import-cta-title">Can&apos;t find your API keys here?</h2>
         <p>
-          This list only shows API keys for projects imported into DIL. Import other
+          This list only shows API keys for projects imported into DΞL. Import other
           projects to manage their associated API keys. You can also create a new API key above.{' '}
           <button type="button" className="inline-link" onClick={onLearnMore}>
             Learn more
@@ -422,7 +422,7 @@ export function ApiKeysPage({
               onCopy(menuKey);
             }}
           >
-            <Copy size={15} strokeWidth={1.8} />
+            <ClipboardCopy size={15} strokeWidth={1.8} />
             Copy API key
           </button>
           <div className="menu-separator" role="separator" />
